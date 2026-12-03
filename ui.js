@@ -119,7 +119,7 @@ function selectAnswer(step){const index=selectedView?.index??-1;chooseView(answe
 $('answer-prev').onclick=()=>selectAnswer(-1);$('answer-next').onclick=()=>selectAnswer(1);$('answer-latest').onclick=()=>chooseView(currentView,true);
 $('pin-answer').onchange=()=>{if(!$('pin-answer').checked)chooseView(currentView);};
 document.addEventListener('keydown',event=>{
- if(event.ctrlKey&&!event.altKey&&!event.shiftKey&&event.key.toLowerCase()==='p'&&document.body.classList.contains('meeting')&&!document.querySelector('dialog[open]')){
+ if((event.ctrlKey || event.metaKey)&&!event.altKey&&!event.shiftKey&&event.key.toLowerCase()==='p'&&document.body.classList.contains('meeting')&&!document.querySelector('dialog[open]')){
   event.preventDefault();if(!event.repeat)$('pin-answer').click();
  }
 });
@@ -188,7 +188,7 @@ function chooseSpeechTerm(view,term){
  return ask(question,'answer',{...view.speech,turn},{view,term});
 }
 $('ask').onclick=action(()=>ask());$('answer-cancel').onclick=action(cancelAnswer);$('clear-context').onclick=action(resetContext);
-$('question').onkeydown=event=>{if(event.ctrlKey&&event.key==='Enter'){event.preventDefault();action(()=>ask())();}};
+$('question').onkeydown=event=>{if((event.ctrlKey || event.metaKey)&&event.key==='Enter'){event.preventDefault();action(()=>ask())();}};
 
 const encoders=new Map();
 function closeEncoders(){for(const encoder of encoders.values())encoder.close();encoders.clear();}
@@ -641,5 +641,5 @@ for(const b of document.querySelectorAll('.tray-button'))b.onclick=action(async(
  if(['starting','running','ending'].includes(phase))return;
  await call('window:to-tray');
 });
-async function init(){showPage('prepare');setPhase('outside');await refreshProfiles();const info=await call('app:info');for(const b of document.querySelectorAll('.tray-button'))b.hidden=!info.trayAvailable;$('protection').textContent=info.protected?'窗口保护已开启 · 共享效果待实测':'窗口保护未开启';$('data-path').textContent=info.dataPath;for(const d of await call('capture:displays')){const o=document.createElement('option');o.value=d.id;o.textContent=d.label+(d.primary?'（主屏）':'');$('display').append(o);}if(!info.shortcutRegistered)notice('截图快捷键被其他软件占用，可使用“框选截图”按钮。');await loadSettings();document.body.dataset.ready='true';}
+async function init(){showPage('prepare');setPhase('outside');await refreshProfiles();const info=await call('app:info');if(info.platform==='darwin'){for(const key of document.querySelectorAll('.shortcut-strip kbd'))key.textContent=key.textContent.replace('Ctrl','⌘');}for(const b of document.querySelectorAll('.tray-button'))b.hidden=!info.trayAvailable;$('protection').textContent=info.protected?'窗口保护已开启 · 共享效果待实测':'窗口保护未开启';$('data-path').textContent=info.dataPath;for(const d of await call('capture:displays')){const o=document.createElement('option');o.value=d.id;o.textContent=d.label+(d.primary?'（主屏）':'');$('display').append(o);}if(!info.shortcutRegistered)notice('截图快捷键被其他软件占用，可使用“框选截图”按钮。');await loadSettings();document.body.dataset.ready='true';}
 init().catch(e=>notice('初始化失败：'+e.message));

@@ -2,12 +2,13 @@
   "name": "interview-assistant-local",
   "version": "0.9.0",
   "private": true,
-  "description": "Independent Windows interview practice and meeting assistant prototype",
+  "description": "Local desktop assistant for interview practice",
   "main": "main.cjs",
   "scripts": {
     "start": "electron .",
     "test": "node --test *.test.cjs",
     "smoke": "electron . --self-test",
+    "package:mac": "node package-mac.cjs",
     "package:portable": "node package-portable.cjs --build"
   },
   "devDependencies": {

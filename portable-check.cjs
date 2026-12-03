@@ -35,7 +35,7 @@ function verifyPortable(directory){
 }
 function assertRuntime({app}){
  const application=fs.realpathSync(app.getAppPath()),expected=fs.realpathSync(path.join(process.resourcesPath,'app'));
- assert.equal(application,expected,'Application escaped resources/app');assert.equal(fs.realpathSync(__dirname),expected);assert.equal(path.basename(process.execPath).toLowerCase(),'interviewassistant.exe');assert.ok(app.isPackaged,'Self-test must launch packaged runtime without external app argument');
+ assert.equal(application,expected,'Application escaped resources/app');assert.equal(fs.realpathSync(__dirname),expected);assert.equal(path.basename(process.execPath).toLowerCase(),process.platform==='darwin'?'interviewassistant':'interviewassistant.exe');assert.ok(app.isPackaged,'Self-test must launch packaged runtime without external app argument');
  const resolved={};for(const name of ['mammoth','pdf-parse','ws']){resolved[name]=require.resolve(name);assert.ok(inside(expected,fs.realpathSync(resolved[name])),'Dependency resolved outside package: '+name);require(name);}
  for(const file of Object.keys(require.cache))if(path.isAbsolute(file))assert.ok(inside(expected,fs.realpathSync(file)),'Loaded module outside portable application: '+file);
  return {appPath:application,executable:process.execPath,resourcesPath:process.resourcesPath,resolved};
@@ -44,7 +44,8 @@ async function run({app,win,store,dataPath,tray,trayMenu}){
  const outputArg=process.argv.find(arg=>arg.startsWith('--self-test-output='));
  const output=outputArg?path.resolve(outputArg.slice('--self-test-output='.length)):path.join(dataPath,'portable-self-test.json');
  try{
-  const integrity=verifyPortable(path.dirname(process.execPath)),runtime=assertRuntime({app});
+  const integrity=process.platform==='darwin'?{platform:'darwin',arch:process.arch}:verifyPortable(path.dirname(process.execPath));
+  const runtime=assertRuntime({app});
   const evaluate=code=>win.webContents.executeJavaScript(code,true);
   async function wait(expression){const deadline=Date.now()+15000;while(Date.now()<deadline){if(await evaluate(expression))return;await new Promise(resolve=>setTimeout(resolve,80));}throw new Error('Portable UI timed out: '+expression);}
   await wait('document.body.dataset.ready === "true"');assert.ok(win.isContentProtected());assert.equal(win.webContents.getLastWebPreferences().contextIsolation,true);

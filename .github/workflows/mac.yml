@@ -1,0 +1,57 @@
+name: Mac candidate
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            arch: arm64
+          - runner: macos-15-intel
+            arch: x64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci && node node_modules/electron/install.js
+      - run: npm test && node eval-student.cjs --strict
+      - run: npm run package:mac
+      - name: Open the archived app and verify the offline student workflow
+        env:
+          EXPECT_ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          archive=$(ls dist/mac-build-*/InterviewAssistant-*-mac-"$EXPECT_ARCH".zip)
+          mkdir "$RUNNER_TEMP/unpacked"
+          ditto -x -k "$archive" "$RUNNER_TEMP/unpacked"
+          bundle="$RUNNER_TEMP/unpacked/InterviewAssistant.app"
+          codesign --verify --deep --strict "$bundle"
+          report="$RUNNER_TEMP/self-test.json"
+          python3 - "$bundle" "$report" <<'PY'
+          import json, os, subprocess, sys
+          bundle, report = sys.argv[1:]
+          subprocess.run([bundle + '/Contents/MacOS/InterviewAssistant', '--self-test',
+                          '--self-test-output=' + report], timeout=150, check=True)
+          with open(report) as f:
+              result = json.load(f)
+          assert result['passed'] and result['integrity']['arch'] == os.environ['EXPECT_ARCH']
+          assert result['studentChecks']['localAnswerAndCitation'] == 'common:22'
+          print(result['studentChecks'])
+          PY
+          (cd "$(dirname "$archive")" && shasum -a 256 "$(basename "$archive")") > "$archive.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: InterviewAssistant-mac-${{ matrix.arch }}
+          path: |
+            dist/mac-build-*/*.zip
+            dist/mac-build-*/*.zip.sha256
+          if-no-files-found: error
+          retention-days: 14

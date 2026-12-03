@@ -103,7 +103,7 @@ async function startAnswer(value) {
 function trayAvailable(){return !!tray&&!tray.isDestroyed();}
 function restoreWindow(){
   if(!win||win.isDestroyed())return;
-  win.setSkipTaskbar(trayAvailable());
+  if (process.platform === 'win32') win.setSkipTaskbar(trayAvailable());
   if(win.isMinimized())win.restore();
   win.show();win.focus();
 }
@@ -111,7 +111,7 @@ function installTray(){
   try{
     const icon=nativeImage.createFromPath(path.join(__dirname,'tray.png'));
     if(icon.isEmpty())return;
-    tray=new Tray(icon);
+    tray=new Tray(process.platform === 'darwin' ? icon.resize({width:18,height:18}) : icon);
     tray.setToolTip('面试助手 · 点击打开');
     trayMenu=Menu.buildFromTemplate([
       {id:'restore',label:'打开面试助手',click:restoreWindow},
@@ -131,10 +131,10 @@ async function boot() {
   win=createMainWindow({preload,html,skipTaskbar:trayAvailable()});
   installCapturePermissions(win.webContents.session,desktopCapturer,pathToFileURL(html).href);
   capture=installScreenshotHandlers({ipcMain,globalShortcut,getWindow:()=>win,preload});
-  handle('app:info',()=>({version:app.getVersion(),trayAvailable:trayAvailable(),dataPath,protected:win.isContentProtected(),shortcutRegistered:capture.shortcutRegistered,asrConfigured:settings.get().asrKeyConfigured}));
+  handle('app:info',()=>({version:app.getVersion(),platform:process.platform,trayAvailable:trayAvailable(),dataPath,protected:win.isContentProtected(),shortcutRegistered:capture.shortcutRegistered,asrConfigured:settings.get().asrKeyConfigured}));
   handle('window:to-tray',()=>{
     if(!trayAvailable()){
-      win.setSkipTaskbar(false);
+      if (process.platform === 'win32') win.setSkipTaskbar(false);
       throw new Error('托盘不可用，请使用窗口右上角的最小化按钮。');
     }
     if(recognizers.size)throw new Error('请先暂停声音采集，再收起到托盘。');

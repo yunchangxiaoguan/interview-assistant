@@ -1,0 +1,2 @@
+student-eval-cases.json -text
+*.cmd text eol=crlf
