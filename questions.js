@@ -76,7 +76,7 @@ function incompleteTail(text) {
     /^(?:(?:请你?|你|先)\s*)*(?:解释|说|讲|介绍)(?:一下)?$/.test(plain);
 }
 
-function isQuestion(text, hasRecentQuestion) {
+export function isQuestion(text, hasRecentQuestion) {
   return text.split(/[。！!；;\n]+/).some(part => {
     const sentence = part.trim();
     if (!sentence || !withoutChatter(sentence)) return false;
