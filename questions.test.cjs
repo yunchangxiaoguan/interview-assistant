@@ -1,0 +1,351 @@
+const test = require('node:test'), assert = require('node:assert/strict'), fs = require('node:fs');
+const modulePromise = import('data:text/javascript;base64,' + fs.readFileSync(require.resolve('./questions.js')).toString('base64'));
+const segment = (id, text, extra = {}) => ({ segmentId: id, source: 'system', isFinal: true, revision: 1, text, ...extra });
+
+test('multi-segment conditions survive a non-question flush', async () => {
+  const { QuestionCollector } = await modulePromise;
+  const q = new QuestionCollector({ now: () => 0 });
+  q.accept(segment('a', '假设只有一个线程，而且不能增加数据库。'), 0);
+  assert.equal(q.flush(700), null); assert.equal(q.pending.size, 1);
+  q.accept(segment('b', '你会如何保证操作的原子性？'), 1200);
+  assert.equal(q.flush(1900), '假设只有一个线程，而且不能增加数据库。 你会如何保证操作的原子性？');
+});
+
+test('partial blocks a pending question until final arrives', async () => {
+  const { QuestionCollector } = await modulePromise;
+  const q = new QuestionCollector({ now: () => 0 });
+  q.accept(segment('a', '为什么选Redis？'), 0);
+  assert.equal(q.accept(segment('b', '不是问优点', { isFinal: false }), 300).pending, true);
+  assert.equal(q.flush(1000), null); assert.equal(q.pending.size, 2);
+  q.accept(segment('b', '不是问优点，是问为什么不用数据库。', { revision: 2 }), 1100);
+  assert.equal(q.flush(1800), '为什么选Redis？ 不是问优点，是问为什么不用数据库。');
+});
+
+test('pending negation revisions replace text; displayed corrections never resubmit', async () => {
+  const { QuestionCollector } = await modulePromise;
+  const q = new QuestionCollector({ now: () => 0 });
+  q.accept(segment('a', 'Python 2有什么变化？'));
+  q.accept(segment('a', '不是Python 2，是Python 3有什么变化？', { revision: 2 }));
+  assert.equal(q.flush(), '不是Python 2，是Python 3有什么变化？');
+  assert.deepEqual(q.accept(segment('a', '不是Python 2，是Python 3有什么变化？', { revision: 2 })), {});
+  assert.equal(q.accept(segment('a', '改成Python 3.12有什么变化？', { revision: 3 })).correction, true);
+  assert.equal(q.flush(), null);
+  assert.equal(q.accept(segment('a', '改成Python 3.12有什么变化？', { revision: 4 })).correction, false);
+  assert.deepEqual(q.accept(segment('a', '迟到的partial', { revision: 5, isFinal: false })), {});
+});
+
+test('short follow-ups need a recent actually submitted question', async () => {
+  const { QuestionCollector } = await modulePromise;
+  for (const text of ['那并发场景呢', '那性能呢？', '再具体一点', '具体说说', '举个例子']) {
+    const q = new QuestionCollector({ now: () => 0 });
+    q.accept(segment('alone', text)); assert.equal(q.flush(), null, text);
+    q.clear(); q.accept(segment('base', '解释一下线程安全。')); assert.ok(q.flush());
+    q.accept(segment('next', text), 1000); assert.equal(q.flush(1700), text);
+  }
+  const q = new QuestionCollector({ now: () => 0 });
+  q.accept(segment('base', '什么是锁？')); q.flush();
+  q.accept(segment('late', '那性能呢'), 60001); assert.equal(q.flush(60700), null);
+});
+
+test('spoken interview prompts are recognized without question punctuation', async () => {
+  const { QuestionCollector } = await modulePromise;
+  for (const text of ['先做个自我介绍。', '请你先做一个简单的自我介绍。', '你给我讲一下你做的项目。', '你先简单介绍一下最近的项目。', '这位同学，请介绍一下你的项目。', '来，候选人请你讲讲最近的项目。']) {
+    const q = new QuestionCollector();
+    q.accept(segment('a', text)); assert.equal(q.flush(), text);
+  }
+  for (const text of ['我先做个自我介绍。', '自我介绍已经结束。', '我给你讲一下我做的项目。']) {
+    const q = new QuestionCollector(); q.accept(segment('a', text)); assert.equal(q.flush(), null);
+  }
+});
+
+test('real spoken prompts submit exactly once across partials and repeated finals', async () => {
+  const { QuestionCollector } = await modulePromise;
+  for (const [partial, text, expected] of [
+    ['请你自我', '请你自我介绍一下。', '请你自我介绍一下。'],
+    ['来面试者请你', '来面试者请你自我介绍一下，讲讲你自己。', '来面试者请你自我介绍一下，讲讲你自己。'],
+    ['好，来来来讲讲解一下你的介绍一下', '好，来来来讲讲解一下你的介绍一下你的简历上的第一个项目，就个多次人体。',
+      '来来来讲讲解一下你的介绍一下你的简历上的第一个项目，就个多次人体。']
+  ]) {
+    const q = new QuestionCollector({ now: () => 0 });
+    q.accept(segment('live', partial, { isFinal: false }));
+    assert.equal(q.flush(650), null);
+    q.accept(segment('live', text, { isFinal: false, revision: 2 }), 700);
+    assert.equal(q.flush(1350), null);
+    q.accept(segment('live', text, { revision: 3 }), 1400);
+    assert.equal(q.flush(2050), expected);
+    assert.equal(q.flush(2051), null);
+    assert.deepEqual(q.accept(segment('live', text, { revision: 3 }), 2100), {});
+    assert.equal(q.accept(segment('live', text, { revision: 4 }), 2200).correction, false);
+    assert.deepEqual(q.accept(segment('live', partial, { isFinal: false, revision: 5 }), 2300), {});
+    assert.equal(q.flush(2950), null);
+  }
+});
+
+test('live segments retain the complete spoken project prompt until every segment is final', async () => {
+  const { QuestionCollector } = await modulePromise;
+  const q = new QuestionCollector({ now: () => 0 });
+  q.accept(segment('a', '好，来来来'));
+  assert.equal(q.flush(650), null);
+  q.accept(segment('b', '讲讲解一下你的介绍一下', { isFinal: false }), 700);
+  q.accept(segment('c', '就个多次', { isFinal: false }), 800);
+  q.accept(segment('b', '讲讲解一下你的介绍一下你的简历上的第一个项目，', { revision: 2 }), 900);
+  assert.equal(q.flush(1550), null);
+  q.accept(segment('c', '就个多次人体。', { revision: 2 }), 1600);
+  assert.equal(q.flush(2250), '来来来 讲讲解一下你的介绍一下你的简历上的第一个项目， 就个多次人体。');
+  assert.equal(q.flush(2900), null);
+});
+
+test('isolated what is neither a question nor context for the next question', async () => {
+  const { QuestionCollector } = await modulePromise;
+  for (const recent of [false, true]) {
+    const q = new QuestionCollector({ now: () => 0 });
+    if (recent) { q.accept(segment('base', '什么是锁？')); assert.equal(q.flush(), '什么是锁？'); }
+    const lastSubmittedAt = q.lastSubmittedAt;
+    q.accept(segment('context', '假设不能增加服务器。'), 100);
+    for (const [i, text] of ['什么？', '什么?', '什么', '什么。', '嗯嗯，好好好，什么？'].entries()) {
+      const at = 200 + i * 1000;
+      q.accept(segment('what' + i, '什么', { isFinal: false }), at);
+      assert.equal(q.flush(at + 100), null);
+      q.accept(segment('what' + i, text, { revision: 2 }), at + 200);
+      assert.equal(q.flush(at + 850), null, text);
+      assert.equal(q.pending.size, 1);
+      assert.equal(q.lastSubmittedAt, lastSubmittedAt);
+    }
+    q.accept(segment('next', '你会怎么降低延迟？'), 5200);
+    assert.equal(q.flush(5850), '假设不能增加服务器。 你会怎么降低延迟？');
+    q.accept(segment('what-alone', '什么？'), 6000);
+    assert.equal(q.flush(6650), null); assert.equal(q.pending.size, 0);
+    q.accept(segment('followup', '那并发场景呢？'), 6700);
+    assert.equal(q.flush(7350), '那并发场景呢？');
+    q.accept(segment('what-revised', '什么？'), 7400);
+    assert.equal(q.flush(8050), null);
+    q.accept(segment('what-revised', '什么是事务？', { revision: 2 }), 8100);
+    assert.equal(q.flush(8750), '什么是事务？');
+  }
+});
+
+test('repeated spoken acknowledgements do not contaminate technical questions or follow-ups', async () => {
+  const { QuestionCollector } = await modulePromise;
+  const q = new QuestionCollector({ now: () => 0 });
+  for (const [i, text] of ['嗯嗯。', '好好好。', '好的好的。', '对对对。', '对对对对对啊。', '是的是的。', '行行行。', '嗯嗯，好的好的，对对对。'].entries()) {
+    q.accept(segment('ack' + i, text)); assert.equal(q.flush(), null, text);
+    assert.equal(q.pending.size, 0, text);
+  }
+  for (const [i, text, expected] of [
+    [0, '嗯嗯，好好好，请你自我介绍一下。', '请你自我介绍一下。'],
+    [1, '对对对，Redis 和数据库有什么区别？', 'Redis 和数据库有什么区别？'],
+    [2, '嗯嗯，那性能呢？', '那性能呢？'],
+    [3, '好的好的，再具体一点。', '再具体一点。'],
+    [4, '好好学习平台的缓存如何失效？', '好好学习平台的缓存如何失效？'],
+    [5, '对对碰项目怎么保证幂等？', '对对碰项目怎么保证幂等？'],
+    [6, '什么是事务？', '什么是事务？']
+  ]) {
+    q.accept(segment('ask' + i, text)); assert.equal(q.flush(), expected);
+    assert.equal(q.flush(), null);
+  }
+});
+
+test('greetings and audio checks remain transcription only, even around a retained constraint', async () => {
+  const { QuestionCollector } = await modulePromise;
+  const q = new QuestionCollector();
+  for (const [i, text] of ['你好。', '喂，你现在能听清楚我的声音吗？', '能听清吗？', '好的。'].entries()) {
+    q.accept(segment('small'+i,text)); assert.equal(q.flush(),null);
+  }
+  assert.equal(q.pending.size,0);
+  q.accept(segment('context','假设不能增加服务器。'));
+  q.accept(segment('check','能听', {isFinal:false}));
+  q.accept(segment('check','能听见我说话吗？', {revision:2}));
+  assert.equal(q.pending.size,1);
+  q.accept(segment('ask','好的，你会怎么降低延迟？'));
+  assert.equal(q.flush(),'假设不能增加服务器。 你会怎么降低延迟？');
+  assert.equal(q.accept(segment('ask','好的，你会怎么降低延迟？', {revision:2})).correction,false);
+  q.accept(segment('technical','能听清远场语音的模型如何降低延迟？'));
+  assert.equal(q.flush(),'能听清远场语音的模型如何降低延迟？');
+});
+
+test('personal statements and microphone speech do not independently submit', async () => {
+  const { QuestionCollector } = await modulePromise;
+  for (const text of ['我正在介绍项目。', '我知道为什么要用缓存。', '我们已经了解列表和元组的区别。', 'I know why the cache is useful.']) {
+    const q = new QuestionCollector({ now: () => 0 });
+    q.accept(segment('a', text)); assert.equal(q.flush(), null, text);
+  }
+  const q = new QuestionCollector({ now: () => 0 });
+  assert.deepEqual(q.accept(segment('mic', '什么是并发？', { source: 'mic' })), {});
+  assert.equal(q.flush(), null);
+  q.accept(segment('system', '可以介绍一下你的方案吗？')); assert.ok(q.flush());
+  q.clear(); q.accept(segment('statement', '我们已经了解当前约束'));
+  assert.equal(q.flush(), null);
+  q.accept(segment('question', '如何解决并发问题'));
+  assert.equal(q.flush(), '我们已经了解当前约束 如何解决并发问题');
+});
+
+test('TTL expires an unfinished group and stale revisions cannot revive it', async () => {
+  const { QuestionCollector } = await modulePromise;
+  const q = new QuestionCollector({ now: () => 0, ttlMs: 1000 });
+  q.accept(segment('a', '为什么', { isFinal: false }), 0);
+  q.accept(segment('a', '为什么不使用', { isFinal: false, revision: 2 }), 900);
+  assert.equal(q.flush(1000), null); assert.equal(q.pending.size, 0);
+  assert.deepEqual(q.accept(segment('a', '为什么不使用锁？', { revision: 3 }), 1100), {});
+  q.accept(segment('fresh', '如何解决新问题？'), 1200); assert.equal(q.flush(1500), '如何解决新问题？');
+});
+
+test('segment/character/history limits do not truncate only the negation', async () => {
+  const { QuestionCollector } = await modulePromise;
+  const q = new QuestionCollector({ now: () => 0, maxSegments: 2, maxChars: 100, maxHistory: 4 });
+  q.accept(segment('a', '不能增加服务器。')); q.accept(segment('b', '还不能增加数据库。'));
+  assert.equal(q.accept(segment('c', '怎样提高并发？')).discarded, true);
+  assert.equal(q.flush(), null); assert.equal(q.pending.size, 0);
+  for (let i = 0; i < 10; i++) { q.accept(segment('new' + i, '什么是原子性？')); q.flush(); }
+  assert.ok(q.segments.size <= 4);
+  const chars = new QuestionCollector({ now: () => 0, maxChars: 6 });
+  assert.equal(chars.accept(segment('huge', '为什么不使用分布式数据库？')).discarded, true);
+  assert.equal(chars.flush(), null);
+  assert.ok([...chars.segments.values()].every(entry => entry.text.length <= 6));
+});
+
+test('clear removes partials, dedup and context; injected clock controls expiry', async () => {
+  const { QuestionCollector } = await modulePromise;
+  let now = 0;
+  const q = new QuestionCollector({ now: () => now, ttlMs: 1000 });
+  q.accept(segment('a', '什么是缓存？')); assert.ok(q.flush());
+  q.accept(segment('b', '下一题', { isFinal: false }));
+  q.clear(); assert.equal(q.pending.size, 0); assert.equal(q.segments.size, 0);
+  q.accept(segment('a', '再具体一点')); assert.equal(q.flush(), null);
+  now = 1001; assert.equal(q.flush(), null); assert.equal(q.pending.size, 0);
+  q.clear(); q.accept(segment('a', '什么是缓存？')); assert.equal(q.flush(), '什么是缓存？');
+});
+
+test('audible term evidence beats recent context and ambiguous React has explicit choices', async () => {
+  const { QuestionCollector, resolveSpeechTerms } = await modulePromise;
+  const agent = '你这个 Agent 用 react，工具返回以后怎么决定下一步？';
+  const frontend = 'React 里状态变化后，组件为什么重新渲染？';
+  assert.deepEqual(resolveSpeechTerms(agent, frontend), { question: agent.replace('react', 'ReAct'), choices: null });
+  assert.deepEqual(resolveSpeechTerms(frontend, agent), { question: frontend, choices: null });
+  assert.equal(resolveSpeechTerms('讲讲 react。', agent).question, '讲讲 ReAct。');
+  assert.equal(resolveSpeechTerms('讲讲 react。', frontend).question, '讲讲 前端 React。');
+  assert.deepEqual(resolveSpeechTerms('讲讲 react。').choices, ['Agent 的 ReAct', '前端 React']);
+  assert.deepEqual(resolveSpeechTerms('Agent 的 react 和前端 react 有什么区别？'), { question: 'Agent 的 ReAct 和前端 React 有什么区别？', choices: null });
+  const q = new QuestionCollector({ now: () => 0 });
+  q.accept(segment('agent', agent)); q.flush();
+  q.accept(segment('topic', '换个话题，讲讲 react。'), 3000); q.flush(3650, agent);
+  assert.equal(q.lastTurn.resetTopic, true); assert.deepEqual(q.lastTurn.choices, ['Agent 的 ReAct', '前端 React']);
+  const selected = q.chooseTerm('topic', 1, '前端 React');
+  assert.equal(selected.id, 'topic'); assert.equal(selected.revision, 2); assert.equal(selected.choices, null);
+  assert.equal(selected.segments[0].rawText, '换个话题，讲讲 react。');
+  q.accept(segment('constraint', '补充一个限制，只做概念解释。'), 4200); q.flush(4850);
+  assert.equal(q.lastTurn.revision, 3); assert.match(q.lastTurn.question, /前端 React/);
+  assert.equal(q.lastTurn.choices, null);
+});
+
+test('spoken React clarification completes the same turn and retains both originals', async () => {
+  const { QuestionCollector } = await modulePromise;
+  for (const [response, term] of [['指的是前端。', 'React'], ['我说的是工具调用以后怎么决定下一步？', 'ReAct']]) {
+    const q = new QuestionCollector({ now: () => 0 });
+    q.accept(segment('open', '讲讲 react。')); q.flush(650);
+    assert.equal(q.lastTurn.choices?.length, 2);
+    q.accept(segment('clarify', response, { isFinal: false }), 1000);
+    assert.equal(q.flush(2000), null);
+    q.accept(segment('clarify', response, { revision: 2 }), 2100);
+    assert.match(q.flush(2750), new RegExp('讲讲 (?:前端 )?' + term));
+    assert.equal(q.lastTurn.id, 'open'); assert.equal(q.lastTurn.revision, 2); assert.equal(q.lastTurn.choices, null);
+    assert.deepEqual(q.lastTurn.segments.map(entry => entry.rawText), ['讲讲 react。', response]);
+  }
+});
+
+test('LangGraph and RAG aliases only change the answer question with supporting evidence', async () => {
+  const { QuestionCollector, resolveSpeechTerms } = await modulePromise;
+  assert.equal(resolveSpeechTerms('lograph 怎么处理异常？').question, 'lograph 怎么处理异常？');
+  assert.equal(resolveSpeechTerms('lograph 怎么处理异常？', 'LangChain 的编排怎么做？').question, 'LangGraph 怎么处理异常？');
+  assert.equal(resolveSpeechTerms('二一G 这个型号是什么？').question, '二一G 这个型号是什么？');
+  const q = new QuestionCollector({ now: () => 0 });
+  const graph = '好的，lograph 的条件边怎么走？';
+  q.accept(segment('graph', graph)); assert.equal(q.flush(650), 'LangGraph 的条件边怎么走？');
+  assert.equal(q.lastTurn.segments[0].rawText, graph);
+  const rag = '二一G 的向量检索为什么漏召回？';
+  q.accept(segment('rag', rag), 8000); assert.equal(q.flush(8650), 'RAG 的向量检索为什么漏召回？');
+  assert.equal(q.lastTurn.segments[0].rawText, rag);
+});
+
+test('split English terms require domain cues, and a bare RAG homophone asks for clarification', async () => {
+  const { QuestionCollector, resolveSpeechTerms, editSpeechTerm } = await modulePromise;
+  const q = new QuestionCollector({ now: () => 0 });
+  for (const [heard, normalized] of [
+    ['讲讲 lang graph 的节点怎样在审核后继续。', '讲讲 LangGraph 的节点怎样在审核后继续。'],
+    ['re ranker 能把候选文档排个序吗？', 'reranker 能把候选文档排个序吗？'],
+    ['融合名次时 R R F 用各通道的哪个字段？', '融合名次时 RRF 用各通道的哪个字段？'],
+    ['智能体通过 M C P 怎样发现工具？', '智能体通过 MCP 怎样发现工具？'],
+    ['预填充后 K V cache 里的 token 还能复用多久？', '预填充后 KV cache 里的 token 还能复用多久？'],
+    ['机房的 M C P 按钮接到哪里？', '机房的 M C P 按钮接到哪里？'],
+    ['Redis 上的 K V cache 怎么设置过期时间？', 'Redis 上的 K V cache 怎么设置过期时间？']
+  ]) assert.deepEqual(resolveSpeechTerms(heard), { question: normalized, choices: null });
+  q.accept(segment('homophone', '介绍一下二一G。')); assert.equal(q.flush(650), '介绍一下二一G。');
+  assert.deepEqual(q.lastTurn.choices, ['检索增强生成（RAG）', editSpeechTerm]);
+  q.accept(segment('intent', '我说的是检索增强生成。'), 1800);
+  assert.match(q.flush(2450), /介绍一下RAG/); assert.equal(q.lastTurn.id, 'homophone');
+  assert.equal(q.lastTurn.choices, null);
+});
+
+test('口语指令在首句上下文之后仍能判题，倒装音频检查只转写', async () => {
+  const { QuestionCollector } = await modulePromise;
+  const q = new QuestionCollector({ now: () => 0 });
+  q.accept(segment('audio', '现在您这边能听清我的声音吗？'));
+  assert.equal(q.flush(650), null); assert.equal(q.pending.size, 0);
+  for (const [i, text] of ['开始聊项目以前，先聊聊你自己的学习和工作。', '你做的前一个项目，把你的职责讲一下。'].entries()) {
+    q.accept(segment('invite' + i, text), 1000 + 1000 * i);
+    assert.equal(q.flush(1650 + 1000 * i), text);
+  }
+});
+
+test('a paused opener and half-spoken restriction wait for the final half of the question', async () => {
+  const { QuestionCollector } = await modulePromise;
+  for (const pause of [300, 800, 1500, 2000]) {
+    const q = new QuestionCollector({ now: () => 0 });
+    q.accept(segment('open', '解释一下 RAG……'));
+    assert.equal(q.waitMs(pause), 2200 - pause);
+    q.accept(segment('limit', '在不能重训模型的情况下。'), pause);
+    assert.equal(q.waitMs(pause + 650), null);
+    assert.equal(q.flush(pause + 650), null);
+    q.accept(segment('tail', '如何减少漏', { isFinal: false }), pause + 700);
+    assert.equal(q.waitMs(pause + 900), null);
+    q.accept(segment('tail', '如何减少漏召回？', { revision: 2 }), pause + 1000);
+    assert.equal(q.waitMs(pause + 1400), 250);
+    assert.equal(q.flush(pause + 1650), '解释一下 RAG…… 在不能重训模型的情况下。 如何减少漏召回？');
+    assert.equal(q.lastTurn.revision, 1); assert.equal(q.flush(pause + 2300), null);
+  }
+});
+
+test('confirmed corrections, constraints and linked subquestions revise the visible turn', async () => {
+  const { QuestionCollector } = await modulePromise;
+  const q = new QuestionCollector({ now: () => 0 });
+  q.accept(segment('first', '你们为什么用了 Redis？', { providerEndMs: 1200 })); q.flush(650);
+  q.accept(segment('wait', '不对。', { providerStartMs: 2700 }), 2100);
+  assert.equal(q.flush(2750), null); assert.equal(q.waitMs(2750), null);
+  q.accept(segment('correct', '我问的是为什么没用 Redis。', { providerEndMs: 4100 }), 2850);
+  assert.equal(q.flush(3500), '你们为什么用了 Redis？ 不对。 我问的是为什么没用 Redis。');
+  assert.equal(q.lastTurn.id, 'first'); assert.equal(q.lastTurn.revision, 2);
+  q.accept(segment('limit', '补充一个条件，只说你负责的项目。'), 4400);
+  assert.match(q.flush(5050), /为什么没用 Redis。 补充一个条件，只说你负责的项目。$/);
+  assert.equal(q.lastTurn.revision, 3);
+  q.accept(segment('follow', '那如果数据翻十倍呢？'), 6000); assert.equal(q.flush(6650), '那如果数据翻十倍呢？');
+  assert.equal(q.lastTurn.id, 'follow');
+  q.accept(segment('chunk', '怎么分块？', { providerEndMs: 9000 }), 9000); q.flush(9650);
+  q.accept(segment('size', '为什么用这个粒度？', { providerStartMs: 11000, providerEndMs: 12000 }), 12000); q.flush(12650);
+  q.accept(segment('proof', '怎么证明比另一个好？', { providerStartMs: 14200 }), 14200);
+  assert.equal(q.flush(14850), '怎么分块？ 为什么用这个粒度？ 怎么证明比另一个好？');
+  assert.equal(q.lastTurn.id, 'chunk'); assert.equal(q.lastTurn.revision, 3);
+});
+
+test('a final ASR correction of the active turn replaces one fragment and keeps the rest', async () => {
+  const { QuestionCollector } = await modulePromise;
+  const q = new QuestionCollector({ now: () => 0 });
+  q.accept(segment('a', '为什么用 Redis？'));
+  q.accept(segment('b', '以及有哪种替代方案？')); q.flush(650);
+  const oldTurn = q.lastTurn;
+  const updated = segment('a', '为什么没用 Redis？', { revision: 2 });
+  assert.equal(q.accept(updated, 900, { reviseSubmitted: true }).pending, true);
+  assert.equal(q.flush(1550), '为什么没用 Redis？ 以及有哪种替代方案？');
+  assert.equal(q.lastTurn.id, oldTurn.id); assert.equal(q.lastTurn.revision, 2);
+  assert.equal(oldTurn.segments[0].rawText, '为什么用 Redis？');
+  assert.deepEqual(q.accept(updated, 1600, { reviseSubmitted: true }), {});
+  assert.equal(q.flush(2250), null);
+});

@@ -1,0 +1,645 @@
+import { CaptureSession } from './capture-session.js';
+import { projectDraft, resumeDrafts, trialSuggestions } from './preparation.js';
+import { supportsOggOpus, createOggOpusEncoder } from './opus-transport.js';
+import { QuestionCollector, editSpeechTerm, resolveSpeechTerms, speechClarification } from './questions.js';
+const $=id=>document.getElementById(id), api=window.assistant;
+let profileId, requestId=null, awaiting=false, eventQueue=[], qaId=null, images=[], conversation=[];
+let answerText='', currentQuestion='', questionTimer, contextProject=null, contextRevision=null;
+let answerEpoch=0,imageRevision=0,currentView=null,selectedView=null;
+let meetingId, interruptedAudio=false;
+const answerViews=[];
+let phase='outside', manual=false, elapsed=0, runningSince=null, ticker, exitAfterEnd=false;
+function paintClock(){
+ const sec=Math.floor((elapsed+(runningSince===null?0:performance.now()-runningSince))/1000);
+ $('session-clock').textContent=String(Math.floor(sec/60)).padStart(2,'0')+':'+String(sec%60).padStart(2,'0');
+}
+function setPhase(next){
+ if(phase==='running'&&next!=='running'){elapsed+=performance.now()-runningSince;runningSince=null;clearInterval(ticker);}
+ if(phase!=='running'&&next==='running'){runningSince=performance.now();ticker=setInterval(paintClock,250);}
+ phase=next;for(const b of $('project-choices').children)b.disabled=next!=='running';document.body.dataset.sessionState=next;paintClock();
+ $('session-label').textContent=({outside:'未开始',ready:'待开始',starting:'正在连接',running:'面试中',paused:'已暂停',ending:'正在结束',ended:'已结束'})[next];
+ $('audio-start').hidden=next!=='ready';$('audio-start').disabled=next!=='ready';
+ $('audio-pause').hidden=!['running','paused'].includes(next);$('audio-pause').disabled=$('audio-pause').hidden;
+ $('audio-pause').textContent=next==='paused'?'继续':'暂停';
+ $('type-instead').hidden=next!=='paused'||!interruptedAudio;
+ $('audio-end').hidden=!['running','paused','starting'].includes(next);$('audio-end').disabled=$('audio-end').hidden;
+ for(const b of document.querySelectorAll('.tray-button')){
+  b.disabled=['starting','ending'].includes(next);b.textContent=next==='running'?'暂停并收起':'收起到托盘';
+ }
+ $('leave-meeting').disabled=next==='ending';
+ for(const id of ['ask','clear-context','capture-region','capture-screen'])$(id).disabled=next!=='running';
+ $('recognize-images').disabled=next!=='running'||!images.length;
+ $('answer-cancel').disabled=next!=='running'||!currentView||currentView.finished;
+ $('question').disabled=next!=='running';
+ for(const id of ['source-system','source-mic'])$(id).disabled=manual||next!=='ready';
+ $('auto-question').disabled=manual||next==='ended';
+}
+const questions=new QuestionCollector();
+const transcriptNodes=new Map();
+const answerSource=document.createElement('div');answerSource.id='answer-source';answerSource.className='muted';$('answer-question').after(answerSource);
+function submissionLabel(row){
+ const kind=row.submission?.kind,source=row.submission?.audioSource;
+ if(kind==='voice-auto')return '语音自动提交 · 系统声音';
+ if(kind==='transcript-click')return '点击已确认转写 · '+(source==='mic'?'麦克风':'系统声音');
+ if(kind==='manual')return '手动输入';
+ if(kind==='image')return '图片';
+ const legacy={system:'系统声音',mic:'麦克风',manual:'手动',image:'图片'}[row.source];
+ return row.source?'旧记录 · 原来源：'+(legacy?legacy+'（'+row.source+'）':row.source)+' · 提交方式未知':'来源未知（旧记录未保存）';
+}
+function submissionDetails(submission){
+ if(!submission?.segments?.length)return null;
+ const details=document.createElement('details'),summary=document.createElement('summary'),list=document.createElement('ol');
+ details.className='citations';summary.textContent='提交所用转写片段（按合并顺序）';
+ for(const segment of submission.segments){const item=document.createElement('li'),meta=document.createElement('small'),content=document.createElement('pre');meta.textContent=`片段 ${segment.segmentId} · 修订 ${segment.revision}`;content.textContent=segment.text;item.append(meta,content);list.append(item);}
+ details.append(summary,list);return details;
+}
+const notice=(text='')=>{$('notice').textContent=text;$('notice').hidden=!text;};
+async function call(channel,value){const result=await api.invoke(channel,value);if(result?.ok===false)throw new Error(result.error);return result?.ok===true?result.value:result;}
+function action(fn){return async event=>{try{await fn(event);}catch(e){notice(e.message);}};}
+function button(text,fn){const b=document.createElement('button');b.textContent=text;b.onclick=action(fn);return b;}
+function conditions(prefix='condition'){return Object.fromEntries([['project',$(prefix+'-project').value.trim()],['technologyVersion',$(prefix+'-version').value.trim()]].filter(([,v])=>v));}
+function showPage(name){document.body.classList.toggle('meeting',name==='workspace');document.querySelectorAll('.page').forEach(e=>e.classList.toggle('active',e.id===name));document.querySelectorAll('.nav').forEach(e=>e.classList.toggle('active',e.dataset.page===name));$('page-title').textContent={prepare:'面试准备',workspace:'面试现场',knowledge:'知识库与问答',history:'面试记录',settings:'服务设置'}[name];}
+document.querySelectorAll('.nav').forEach(b=>b.onclick=action(async()=>{if(phase!=='outside')return;notice();showPage(b.dataset.page);if(b.dataset.page==='knowledge')await refreshKnowledge();if(b.dataset.page==='history')await refreshHistory();if(b.dataset.page==='settings')await loadSettings();}));
+async function refreshProfiles(selected=profileId){const profiles=await call('profiles:list');$('profile').replaceChildren();for(const p of profiles){const o=document.createElement('option');o.value=p.id;o.textContent=p.name;$('profile').append(o);}profileId=profiles.find(p=>p.id===selected)?.id || profiles[0]?.id;$('profile').value=profileId || '';syncPrepProfile();}
+function syncPrepProfile(){$('prep-profile').textContent=$('profile').selectedOptions[0]?.textContent||'未选择人物';}
+async function cancelAnswer(){++answerEpoch;requestId=null;awaiting=false;eventQueue=[];if(currentView&&!currentView.finished){currentView.kind='已停止';currentView.finished=true;paintView();}await call('answer:cancel');}
+async function resetContext(){await cancelAnswer();conversation=[];contextProject=null;contextRevision=null;currentQuestion='';answerText='';questions.clear();clearTimeout(questionTimer);notice('已开始新话题，上方仍可回看最近答案。');}
+function clearMeeting(){
+ interruptedAudio=false;
+ images=[];imageRevision++;renderImages();$('question').value='';conversation=[];contextProject=null;contextRevision=null;answerText='';currentQuestion='';
+ transcriptNodes.clear();const empty=document.createElement('p');empty.id='transcript-empty';empty.className='muted';
+ empty.textContent=manual?'仅手动输入，本场不采集或转写声音。':'开始后，对方的发言将出现在这里。';$('transcripts').replaceChildren(empty);
+ for(const source of ['system','mic']){$(source+'-level').value=0;$(source+'-ready').textContent='未采集';}
+ $('audio-status').textContent=manual?'手动输入 · 不采集声音':'未开始采集';$('asr-status').textContent=manual?'':'识别服务待连接';
+ questions.clear();clearTimeout(questionTimer);answerViews.length=0;currentView=selectedView=null;
+ $('question-list').replaceChildren();$('pin-answer').checked=false;elapsed=0;paintView();
+}
+function clearPersonState(){clearMeeting();resetEditor();resetBulk(true);closeTrial();clearHistoryView();$('condition-project').value='';$('condition-version').value='';}
+$('profile').onchange=action(async()=>{
+ const selected=$('profile').value;
+ clearHistoryView();closeTrial();resetEditor();resetBulk(true);$('knowledge-list').replaceChildren();
+ await stopAudio();await resetContext();
+ if(selected!==$('profile').value)return;
+ clearPersonState();profileId=selected;syncPrepProfile();notice();await refreshKnowledge();await refreshHistory();
+});
+$('new-profile').onclick=()=>{$('profile-dialog').showModal();$('profile-name').focus();};$('profile-dismiss').onclick=()=>$('profile-dialog').close();
+$('profile-form').onsubmit=action(async e=>{e.preventDefault();const name=$('profile-name').value.trim();if(!name)return;await stopAudio();await resetContext();clearPersonState();const p=await call('profiles:save',{name});await refreshProfiles(p.id);await refreshKnowledge();await refreshHistory();$('profile-dialog').close();$('profile-form').reset();});
+function renderCitations(items=[],target=$('citations')){
+ target.replaceChildren();
+ for(const [i,item] of items.entries()){
+  const d=document.createElement('details'),s=document.createElement('summary'),p=document.createElement('pre');
+  s.textContent=`[${i+1}] ${item.title} · 资料版本 ${item.sourceRevision}`;p.textContent=item.text;d.append(s);
+  if(item.location?.sourceName){
+   const source=document.createElement('small');source.textContent='来源文件 '+item.location.sourceName;d.append(source);
+  }
+  d.append(p);target.append(d);
+ }
+}
+function chooseView(view,fromList=false){
+ if(fromList)$('pin-answer').checked=!!view&&view!==currentView;
+ selectedView?.button.classList.remove('active');selectedView?.button.removeAttribute('aria-current');
+ selectedView=view;
+ if(view){view.button.classList.add('active');view.button.setAttribute('aria-current','true');view.button.scrollIntoView({block:'nearest'});}
+ paintView();$('answer').closest('article').scrollTop=0;
+}
+function paintView(){const view=selectedView,index=view?.index??-1;
+ if(answerSource._view!==view||answerSource._submission!==view?.submission){answerSource.replaceChildren();if(view){answerSource.append(submissionLabel(view)+(view.voiceTurn?.revision>1?' · 题干已更新（第 '+view.voiceTurn.revision+' 版）':''));const details=submissionDetails(view.submission);if(details)answerSource.append(details);}answerSource._view=view;answerSource._submission=view?.submission;}
+ $('pin-answer').disabled=!view;$('answer-cancel').disabled=phase!=='running'||!currentView||currentView.finished;
+$('answer-prev').disabled=index<=0;$('answer-next').disabled=index<0||index===answerViews.length-1;$('answer-latest').disabled=!view||view===currentView;$('answer-position').textContent=view?`${index+1} / ${answerViews.length}`:'';$('answer-question').textContent=view?.question||'';$('answer').textContent=view?.text|| (view?'正在处理…':phase==='ready'?'点击底部「开始面试」，开始本场。':phase==='ended'?'本场未提问。':'在下方输入问题，或听取系统声音。');$('answer-kind').textContent=view?.kind||'等待提问';$('timing').textContent=view?.timing||'';
+ const chooser=$('project-choices'), choices=view===currentView?(view?.termChoices||view?.choices):null;
+ if(chooser._choices!==choices||chooser._view!==view){
+  chooser._choices=choices;chooser._view=view;chooser.replaceChildren();
+  for(const choice of choices||[])chooser.append(button(choice,()=>view.termChoices?chooseSpeechTerm(view,choice):ask(view.question,'answer',view.speech,{view,project:choice})));
+  chooser.hidden=!choices?.length;
+ }
+ for(const b of chooser.children)b.disabled=phase!=='running';
+ $('answer-project').textContent=[view?.route,view?.project?'本题项目：'+view.project:''].filter(Boolean).join(' · ');
+ if($('citations')._items!==view?.citations){renderCitations(view?.citations);$('citations')._items=view?.citations;}}
+function selectAnswer(step){const index=selectedView?.index??-1;chooseView(answerViews[Math.max(0,Math.min(answerViews.length-1,index+step))]||null,true);}
+$('answer-prev').onclick=()=>selectAnswer(-1);$('answer-next').onclick=()=>selectAnswer(1);$('answer-latest').onclick=()=>chooseView(currentView,true);
+$('pin-answer').onchange=()=>{if(!$('pin-answer').checked)chooseView(currentView);};
+document.addEventListener('keydown',event=>{
+ if(event.ctrlKey&&!event.altKey&&!event.shiftKey&&event.key.toLowerCase()==='p'&&document.body.classList.contains('meeting')&&!document.querySelector('dialog[open]')){
+  event.preventDefault();if(!event.repeat)$('pin-answer').click();
+ }
+});
+function answerEvent(e){if(awaiting){eventQueue.push(e);return;}if(e.requestId!==requestId || e.profileId!==profileId)return;
+ if(e.status==='clarify'){currentView.kind='待确认项目';currentView.text=e.choices?.length?'这道题指的是哪个项目？选好后会继续回答原题。':'请在问题里写明项目名称，再发送。';currentView.choices=e.choices;currentView.finished=true;requestId=null;}
+ if(e.status==='start'){if(contextRevision!==e.knowledgeRevision||e.resetConversation)conversation=[];contextProject=e.project;currentView.project=e.project;currentView.route=e.route;contextRevision=e.knowledgeRevision;currentView.citations=e.citations;currentView.kind=e.mode==='recognize'?'正在识别题干':e.decision==='direct'?'本地回答':'正在生成';}
+ if(e.status==='append'){answerText+=e.text;currentView.text=answerText;currentView.kind=e.mode==='recognize'?'正在识别题干':'回答中';if(currentView.speechEnd!=null){
+   const ms=Math.round(performance.now()-currentView.speechEnd),seconds=(ms/1000).toFixed(2);
+   currentView.firstText??=seconds;
+   if(!currentView.firstSentence&&/[。！？!?]|\.(?=\s|$)/u.test(answerText)){
+    currentView.firstSentence=seconds;
+    if(['voice-auto','transcript-click'].includes(currentView.submission.kind)){
+     call('answer:first-sentence',{profileId:e.profileId,requestId:e.requestId,firstSentenceMs:ms})
+      .catch(()=>{if(e.profileId===profileId)notice('首句耗时保存失败。');});
+    }
+   }
+   currentView.timing='估计说完到首段 '+currentView.firstText+' 秒'+(currentView.firstSentence?' · 到首句 '+currentView.firstSentence+' 秒':'');
+  }else currentView.timing=`提交到首段数据 ${(e.firstTokenMs/1000).toFixed(2)} 秒`;}
+ if(e.status==='done'){if(e.mode==='recognize'){currentView.kind='题干已识别';if(currentView.imageRevision===imageRevision){$('question').value=answerText;notice('题干已填入输入框。请核对或修正，再点击“发送”。');}else notice('图片已变更，本次题干仅供回看，请重新识别当前图片。');}else{conversation.push({role:'user',content:currentView.project&&!currentQuestion.includes(currentView.project)?'关于'+currentView.project+'：'+currentQuestion:currentQuestion},{role:'assistant',content:answerText});conversation=conversation.slice(-6);currentView.kind='回答完成';}currentView.finished=true;currentView.timing+=` · 提交到完成 ${(e.elapsedMs/1000).toFixed(2)} 秒`;requestId=null;}
+ if(e.status==='error'){currentView.kind='未完成';currentView.finished=true;notice(e.message);requestId=null;}
+ if(e.status==='cancelled'){currentView.kind='已停止';currentView.finished=true;requestId=null;}
+ paintView();
+}
+api.on('answer:event',answerEvent);
+function recentQuestion(){return currentQuestion&&currentView?.mode==='answer'&&performance.now()-currentView.askedAt<questions.followupTtlMs?currentQuestion:'';}
+function clearVoiceQuestions(){clearTimeout(questionTimer);questions.clear();}
+async function ask(text,mode='answer',speech=null,retry=null){
+ if(retry&&(retry.view!==currentView||!(retry.term?retry.view.termChoices?.includes(retry.term):retry.view.choices?.includes(retry.project))))return;
+ if(phase!=='running')throw new Error('请先开始或继续面试。');
+ const input=mode==='recognize'?'识别图片题干':(typeof text==='string'?text:$('question').value).trim() || (images.length?'请先准确识别图片中的题目，再给出解答。':'');
+ if(!input)throw new Error('请先输入问题或添加截图');
+ const decision=speech?.turn|| (speech&&!retry&&!images.length?resolveSpeechTerms(input,recentQuestion()):null);
+ const question=decision?.question||input;
+ const automatic=speech?.submission?.kind==='voice-auto';
+ const reuse=retry?.view||(speech?.turn&&speech.turn.id===currentView?.voiceTurn?.id?currentView:null);
+ if(!speech?.turn&&!retry)clearVoiceQuestions();
+ const newTopic=speech?.turn?.resetTopic&&!reuse;
+ if(newTopic){conversation=[];contextProject=null;}
+ const beforeConversation=reuse?.beforeConversation||conversation.slice();
+ const previous=mode==='answer'&&$('followup').checked?(reuse?.previous||beforeConversation).slice():[];
+ // A follow-up may arrive before the preceding answer finishes. Keep its question, not unfinished model text.
+ if(mode==='answer'&&$('followup').checked&&!reuse&&!newTopic&&currentView?.mode==='answer'&&!currentView.finished)previous.push({role:'user',content:currentView.question});
+ notice();const epoch=answerEpoch+1;await cancelAnswer();if(epoch!==answerEpoch||phase!=='running')return;
+ if(reuse)conversation=beforeConversation.slice();
+ currentQuestion=question;answerText='';const view=reuse||{index:answerViews.length};
+ Object.assign(view,{question,speech,voiceTurn:speech?.turn,speechEnd:retry?null:speech?.end,beforeConversation,previous,askedAt:performance.now(),
+  text:'',kind:'准备中',timing:'',firstText:null,firstSentence:null,citations:[],choices:null,termChoices:automatic?null:decision?.choices||null,
+  mode,imageRevision,finished:false,retryProject:retry?.project,submission:images.length?{kind:'image'}:speech?.submission||view.submission||{kind:'manual'}});
+ if(!reuse){
+  view.button=button('',()=>chooseView(view,true));const title=document.createElement('div'),source=document.createElement('small');source.className='muted';view.button.append(title,source);
+  answerViews.push(view);$('question-list').append(view.button);
+ }
+ view.button.title=question;view.button.firstElementChild.textContent=question;view.button.querySelector('small').textContent=submissionLabel(view);
+ if(view.termChoices){view.kind='待确认术语';view.text=speechClarification(view.termChoices);view.finished=true;}
+ currentView=view;
+ if(speech&&!automatic)$('question').value=question;
+ if(!$('pin-answer').checked||!selectedView||selectedView===view)chooseView(view);else paintView();
+ if(view.termChoices)return;
+ awaiting=true;try{const r=await call('answer:start',{profileId,sessionId:meetingId,question,mode,submission:view.submission,confirmedProject:retry?.project,conditions:retry?.project?{...conditions(),project:retry.project}:conditions(),context:{profileId,knowledgeRevision:contextRevision,project:contextProject},previous:previous.slice(-6),spoken:!!speech,images:images.map(i=>i.dataUrl)});if(epoch===answerEpoch)requestId=r.requestId;}catch(e){if(epoch===answerEpoch){currentView.kind='未完成';currentView.finished=true;paintView();}throw e;}finally{if(epoch===answerEpoch){awaiting=false;const queued=eventQueue;eventQueue=[];queued.forEach(answerEvent);}}
+}
+function chooseSpeechTerm(view,term){
+ if(view!==currentView||!view.termChoices?.includes(term))return;
+ if(term===editSpeechTerm){$('question').focus();$('question').select();return;}
+ const turn=view.voiceTurn?questions.chooseTerm(view.voiceTurn.id,view.voiceTurn.revision,term):null;
+ const question=turn?.question||resolveSpeechTerms(view.question,'',term).question;
+ return ask(question,'answer',{...view.speech,turn},{view,term});
+}
+$('ask').onclick=action(()=>ask());$('answer-cancel').onclick=action(cancelAnswer);$('clear-context').onclick=action(resetContext);
+$('question').onkeydown=event=>{if(event.ctrlKey&&event.key==='Enter'){event.preventDefault();action(()=>ask())();}};
+
+const encoders=new Map();
+function closeEncoders(){for(const encoder of encoders.values())encoder.close();encoders.clear();}
+let usePCM=false;
+const audio=new CaptureSession({beforeCapture:async identity=>{
+ $('asr-status').textContent='连接语音识别…';
+ closeEncoders();
+ let format='pcm';
+ if(!usePCM&&await supportsOggOpus()){
+   if(audio.generation!==identity.generation||audio.state!=='preparing')throw Error('声音采集已取消');
+   try{
+     for(const source of identity.sources){
+       const encoder=createOggOpusEncoder({onFrame:frame=>{
+         if(audio.generation===frame.generation&&audio.sessionId===frame.sessionId&&encoders.get(source)===encoder)api.audioFrame(frame);
+       },onError:()=>{
+         if(encoders.get(source)!==encoder)return;
+         usePCM=true;notice('语音压缩暂时不可用，点击「继续」将使用原始音频。');audio.pause().catch(()=>{});
+       }});
+       encoders.set(source,encoder);
+     }
+     format='opus';
+   }catch{closeEncoders();usePCM=true;}
+ }
+ if(audio.sessionId!==identity.sessionId||audio.generation!==identity.generation||audio.state!=='preparing')throw Error('声音采集已取消');
+ const result=await call('asr:start',{...identity,format});
+ if(!result.ready)throw new Error('识别连接已取消');
+},onFrame:frame=>{
+ const encoder=encoders.get(frame.source);
+ if(encoder)encoder.write(frame);else api.audioFrame(frame);
+},onStatus:s=>{
+ $('audio-status').textContent=s.message || ({capturing:'正在采集',preparing:'正在准备',paused:'已暂停',ended:'已结束'}[s.state]||s.state);
+ for(const source of ['system','mic']){const state=s.sources[source];$(source+'-level').value=state?.level||0;$(source+'-ready').textContent=state?.firstFrame?'已收到音频':state?.state==='waiting-first-frame'?'等待首帧':'未采集';}
+ if(!manual&&['starting','running','paused'].includes(phase)){
+  if(s.state==='capturing'&&phase==='starting'){setPhase('running');paintView();}
+  if(['paused','error'].includes(s.state)&&phase!=='paused'){setPhase('paused');if(s.state==='error')notice(s.message||'音频采集失败，请检查设备并点击「继续」重试。');}
+ }
+ if(['paused','ended','error'].includes(s.state)){closeEncoders();clearTimeout(questionTimer);questions.clear();call('asr:stop').catch(()=>{});if(!interruptedAudio)cancelAnswer().catch(()=>{});}
+}});
+async function stopAudio(){clearTimeout(questionTimer);questions.clear();await audio.end();await call('asr:stop');}
+$('enter-meeting').onclick=()=>{
+ if(phase!=='outside'||!profileId)return;
+ meetingId=crypto.randomUUID();
+ manual=$('session-manual').checked;clearMeeting();notice();showPage('workspace');setPhase('ready');paintView();$('audio-start').focus();
+};
+async function startMeeting(){
+ const resuming=phase==='paused';
+ if(!resuming&&phase!=='ready')return;
+ notice();
+ if(manual){setPhase('running');paintView();$('question').focus();return;}
+ if(!resuming&&!$('source-system').checked&&!$('source-mic').checked)throw new Error('请至少选择一种声音来源，或返回准备页勾选「仅手动输入问题」。');
+ setPhase('starting');
+ try{if(resuming&&audio.state==='paused')await audio.resume();
+ else await audio.start({system:$('source-system').checked,mic:$('source-mic').checked});}
+ catch(e){if(phase==='starting')setPhase(resuming?'paused':'ready');throw e;}
+ if(phase==='running')interruptedAudio=false;
+}
+$('type-instead').onclick=action(async()=>{
+ if(phase!=='paused'||!interruptedAudio)return;
+ const sameMeeting=meetingId;
+ await audio.end();if(phase!=='paused'||sameMeeting!==meetingId)return;
+ manual=true;interruptedAudio=false;notice();setPhase('running');$('audio-status').textContent='本场已改用手动输入';$('asr-status').textContent='已停止语音连接';paintView();$('question').focus();
+});
+$('audio-start').onclick=action(startMeeting);
+$('audio-pause').onclick=action(async()=>{
+ if(phase==='paused')return startMeeting();
+ if(phase!=='running')return;
+ if(manual){setPhase('paused');await cancelAnswer();}else await audio.pause();
+});
+function leaveMeeting(){
+ setPhase('outside');clearMeeting();notice();showPage('prepare');$('enter-meeting').focus();
+}
+function requestEnd(leave){
+ if(!['running','paused','starting'].includes(phase))return;
+ exitAfterEnd=leave;$('end-dialog').showModal();
+}
+$('audio-end').onclick=()=>requestEnd(false);
+$('leave-meeting').onclick=()=>{if(['ready','ended'].includes(phase))leaveMeeting();else requestEnd(true);};
+$('end-dismiss').onclick=()=>$('end-dialog').close();
+$('end-confirm').onclick=action(async()=>{
+ if(!['running','paused','starting'].includes(phase))return;
+ setPhase('ending');$('end-dialog').close();
+ try{await cancelAnswer();}finally{
+  try{if(!manual)await stopAudio();}finally{setPhase('ended');paintView();if(exitAfterEnd)leaveMeeting();else $('leave-meeting').focus();}
+ }
+});
+api.on('asr:status',s=>{if(manual||s.sessionId!==audio.sessionId||s.generation!==audio.generation)return;$('asr-status').textContent=(s.source==='mic'?'麦克风':'系统')+'识别：'+({ready:'已连接',connecting:'连接中',stopped:'已停止',error:'异常'}[s.state]||s.state);if(s.state==='error'&&['starting','running'].includes(phase)){interruptedAudio=true;notice((s.message||'识别连接失败')+'。未听全的问题可重问，点「继续」重新连接，也可在本场改用打字。');audio.pause().catch(()=>{});}});
+function voiceTiming(t){
+ const end=Number.isFinite(t.sourceCaptureStartMs)&&t.sourceCaptureStartMs>=0&&Number.isFinite(t.providerEndMs)&&t.providerEndMs>=0?t.sourceCaptureStartMs+t.providerEndMs:null;
+ return {end:end!==null&&end>=0&&end<=performance.now()?end:null};
+}
+function transcriptSubmission(kind,audioSource,segments){return {kind,audioSource,segments:segments.map(({segmentId,revision,text})=>({segmentId,revision,text}))};}
+function submitVoiceQuestion(){
+ if(phase!=='running'||!$('auto-question').checked||images.length)return;
+ const text=questions.flush(undefined,recentQuestion());
+ if(!text)return;
+ const turn=questions.lastTurn;
+ const segments=turn.segments.map(({segmentId,revision,rawText})=>({segmentId,revision,text:rawText}));
+ const ends=turn.segments.map(entry=>entry.speechEnd);
+ const end=ends.every(Number.isFinite)?Math.max(...ends):null;
+ action(()=>ask(text,'answer',{end,turn,submission:transcriptSubmission('voice-auto','system',segments)}))();
+}
+function scheduleVoiceQuestion(){
+ clearTimeout(questionTimer);
+ const wait=questions.waitMs();
+ if(wait!==null)questionTimer=setTimeout(submitVoiceQuestion,wait);
+}
+$('auto-question').onchange=clearVoiceQuestions;
+api.on('asr:transcript',t=>{if(phase!=='running'||!['preparing','capturing'].includes(audio.state)||t.sessionId!==audio.sessionId||t.generation!==audio.generation)return;
+ $('transcript-empty')?.remove();const key=t.source+':'+t.segmentId;let node=transcriptNodes.get(key);if(!node){node=document.createElement('div');node.className='transcript';transcriptNodes.set(key,node);$('transcripts').append(node);if(transcriptNodes.size>100){const first=transcriptNodes.keys().next().value;transcriptNodes.get(first).remove();transcriptNodes.delete(first);}}node.replaceChildren();const label=document.createElement('small'),content=document.createElement('div');label.textContent=(t.source==='mic'?'我的麦克风':'系统声音')+(t.isFinal?' · 已确认':' · 识别中');content.textContent=t.text;node.append(label,content);if(t.isFinal)node.append(button('用这段提问',()=>{$('question').value=t.text;return ask(t.text,'answer',{...voiceTiming(t),submission:transcriptSubmission('transcript-click',t.source,[t])});}));$('transcripts').scrollTop=$('transcripts').scrollHeight;
+ if(!$('auto-question').checked||images.length||t.source!=='system')return;
+ if(questions.startsNewTopic(t)&&questions.pending.size){
+  clearTimeout(questionTimer);
+  submitVoiceQuestion();
+  questions.discardIncomplete();
+ }
+ const reviseSubmitted=currentView?.voiceTurn?.id===questions.lastTurn?.id&&(!currentView?.finished||!!currentView?.termChoices);
+ const result=questions.accept(t,undefined,{reviseSubmitted,speechEnd:t.isFinal?voiceTiming(t).end:null});
+ if(result.discarded)notice('转写片段过长，已停止自动提交；请从右侧选段或手动整理问题。');
+ if(result.correction&&!result.pending)notice('上一段转写已修订，当前答案保留；可在右侧点击“用这段提问”重新回答。');
+ if(result.pending!==undefined)scheduleVoiceQuestion();
+});
+
+function renderImages(){$('images').replaceChildren();$('recognize-images').disabled=phase!=='running'||!images.length;images.forEach((image,index)=>{const box=document.createElement('div');box.className='image-item';const img=document.createElement('img');img.src=image.dataUrl;img.alt=`待提交截图 ${index+1}`;img.tabIndex=0;img.onclick=()=>{$('image-preview').src=image.dataUrl;$('image-dialog').showModal();};img.onkeydown=e=>{if(e.key==='Enter')img.click();};const controls=document.createElement('div');controls.className='image-tools';const left=button('←',()=>{[images[index-1],images[index]]=[images[index],images[index-1]];imageRevision++;renderImages();});left.disabled=index===0;left.title='向前移动';const right=button('→',()=>{[images[index+1],images[index]]=[images[index],images[index+1]];imageRevision++;renderImages();});right.disabled=index===images.length-1;right.title='向后移动';controls.append(left,right,button('移除',()=>{images.splice(index,1);imageRevision++;renderImages();}));box.append(img,controls);$('images').append(box);});}
+$('recognize-images').onclick=action(()=>ask(undefined,'recognize'));$('image-close').onclick=()=>{$('image-dialog').close();$('image-preview').removeAttribute('src');};
+api.on('capture:result',image=>{if(phase!=='running'){notice('截图未加入。请在本场面试进行时使用截图提问。');return;}if(images.length>=4){notice('最多保留4张截图，请先移除一张。');return;}images.push(image);imageRevision++;questions.clear();clearTimeout(questionTimer);renderImages();notice('截图已在本地预览；点击“仅识别题干”或“发送”后才发送给图像服务。');});
+api.on('capture:cancelled',()=>notice('截图已取消，未上传。'));api.on('capture:error',e=>notice(e.safeMessage||e.message||'截图失败，请重试'));
+async function capture(mode){const result=await call('capture:start',{displayId:$('display').value,mode});if(result.status==='busy')notice('已有框选正在进行，请完成或按 Esc 取消。');if(result.status==='error')throw new Error('截图无法开始：'+result.code);}
+$('capture-region').onclick=action(()=>capture('region'));$('capture-screen').onclick=action(()=>capture('screen'));
+
+function resetEditor(){qaId=null;$('qa-form').reset();$('doc-form').reset();closeDrafts();$('editor-title').textContent='新建问答对';}
+function loadQAEditor(item){
+ qaId=item;
+ const title=item.id?'编辑问答':'核对问答草稿';
+ $('editor-title').textContent=item.conditions?.role?title+' · 角色：'+item.conditions.role:title;
+ $('qa-question').value=item.question||'';$('qa-answer').value=item.answer||'';
+ $('qa-project').value=item.conditions?.project||'';$('qa-version').value=item.conditions?.technologyVersion||'';
+ $('qa-aliases').value=(item.aliases||[]).join('\n');$('qa-confirm').checked=item.aliasesConfirmed===true;
+}
+$('reset-editor').onclick=resetEditor;
+async function refreshKnowledge(){if(!profileId)return;const owner=profileId;const [docs,qa]=await Promise.all([call('documents:list',owner),call('qa:list',owner)]);if(owner!==profileId||owner!==$('profile').value)return;$('knowledge-list').replaceChildren();
+ for(const item of [...qa,...docs]){const record=document.createElement('div');record.className='record';const title=document.createElement('strong'),meta=document.createElement('small'),text=document.createElement('p');title.textContent=item.question||item.title;meta.textContent=` · ${item.question?'问答':'资料'} · 版本 ${item.revision}`;text.textContent=(item.answer||item.text).slice(0,170);record.append(title,meta,text);
+ if(item.question)record.append(button('编辑',()=>loadQAEditor(item)));
+ if(!item.question)record.append(button(item.title.startsWith('已确认')?'核对和修改':'整理个人资料',()=>openDrafts(item,docs)));
+ record.append(button('删除',async()=>{if(owner!==profileId||owner!==$('profile').value||!confirm('删除这条记录？删除后不再参与检索。'))return;await call((item.question?'qa':'documents')+':delete',{profileId:owner,id:item.id});if(owner!==profileId||owner!==$('profile').value)return;closeDrafts();closeTrial();await refreshKnowledge();}));$('knowledge-list').append(record);}
+ if(!docs.length&&!qa.length)$('knowledge-list').textContent='暂无资料。导入文档，或在右侧保存第一条问答。';}
+$('refresh-knowledge').onclick=action(refreshKnowledge);
+let draftSource, drafts, draftDocuments, commonEntries;
+function closeDrafts(){draftSource=null;drafts=[];draftDocuments=[];$('draft-panel').hidden=true;$('draft-title').value='';$('draft-body').value='';$('draft-original').value='';$('draft-select').replaceChildren();$('draft-source').textContent='';}
+function selectDraft(){const draft=drafts[Number($('draft-select').value)];$('draft-title').value=draft.title;$('draft-body').value=draft.text;}
+function openDrafts(item,docs){
+ if(item.profileId!==profileId||item.profileId!==$('profile').value)return;
+ draftSource=item;
+ draftDocuments=docs;
+ drafts=item.title.startsWith('已确认')?[item]:resumeDrafts(item);
+ if(!item.title.startsWith('已确认')){
+   drafts.push({title:'已确认自我介绍口述稿',text:''});
+   drafts=drafts.map(d=>{const saved=docs.filter(doc=>doc.title===d.title);return saved.length===1?saved[0]:d;});
+ }
+ const select=$('draft-select');select.replaceChildren(...drafts.map((d,i)=>new Option(d.title,String(i))));
+ $('draft-source').textContent=[item.title,item.sourceName,'版本 '+item.revision].filter(Boolean).join(' · ');
+ $('draft-original').value=item.text;$('draft-original').scrollTop=0;
+ $('draft-add-project').hidden=$('draft-project-hint').hidden=item.title.startsWith('已确认');
+ selectDraft();$('draft-panel').hidden=false;$('draft-panel').scrollIntoView({block:'nearest'});
+}
+$('draft-select').onchange=selectDraft;$('draft-close').onclick=closeDrafts;
+$('draft-add-project').onclick=action(()=>{
+ if(!draftSource||draftSource.profileId!==profileId||$('profile').value!==profileId)return;
+ const original=$('draft-original'),excerpt=original.value.slice(original.selectionStart,original.selectionEnd).trim();
+ const draft=projectDraft([...drafts,...draftDocuments],excerpt),select=$('draft-select');
+ select.add(new Option(draft.title+'（填写名称）',String(drafts.push(draft)-1)));
+ select.selectedIndex=drafts.length-1;selectDraft();$('draft-title').focus();
+});
+async function saveDraft(andTry){
+ if(!draftSource||draftSource.profileId!==profileId||$('profile').value!==profileId)return;
+ const index=Number($('draft-select').value),draft=drafts[index],title=$('draft-title').value.trim(),body=$('draft-body').value.trim();
+ if(!body||!/^已确认(?:个人摘要|自我介绍口述稿|项目卡\s*[1-9]\d{0,2}\s*[：:]\s*[^｜|\s].*)$/u.test(title))throw Error('请填写正文，并核对摘要标题或项目卡序号和名称。');
+ const owner=profileId,source=draftSource;
+ const saveButtons=[$('draft-save'),$('draft-save-trial')];
+ saveButtons.forEach(b=>b.disabled=true);
+ try{
+  const docs=await call('documents:list',owner);
+  if(owner!==profileId||owner!==$('profile').value||source!==draftSource)return;
+  if(docs.find(d=>d.id===source.id)?.revision!==source.revision)throw Error('原资料已更新，请关闭后重新整理。');
+  if(docs.some(d=>d.id!==draft.id&&d.title===title))throw Error('同名资料已存在，请从列表打开原资料修改。');
+  const order=title.match(/^已确认项目卡\s*(\d+)/u)?.[1];
+  if(order&&docs.some(d=>d.id!==draft.id && order===d.title.match(/^已确认项目卡\s*(\d+)/u)?.[1]))throw Error('这个项目序号已用于另一张卡，请调整序号。');
+  if(draft.id&&docs.find(d=>d.id===draft.id)?.revision!==draft.revision)throw Error('这条资料已更新，请重新打开。');
+  const saved=await call('documents:save',{profileId:owner,id:draft.id,title,text:body,format:'txt',sourceName:draft.sourceName||(source.sourceName||source.title).slice(0,300)+' · 版本 '+source.revision});
+  if(owner!==profileId||owner!==$('profile').value||source!==draftSource)return;
+  drafts[index]=saved;$('draft-select').options[index].textContent=saved.title;if(source.id===saved.id)draftSource=saved;
+  draftDocuments=[saved,...docs.filter(doc=>doc.id!==saved.id)];
+  closeTrial();
+  await refreshKnowledge();
+  if(owner!==profileId||owner!==$('profile').value)return;
+  if(andTry)await openTrial();
+  notice('本人资料已保存。');
+ }finally{saveButtons.forEach(b=>b.disabled=false);}
+}
+$('draft-save').onclick=action(()=>saveDraft(false));
+$('draft-save-trial').onclick=action(()=>saveDraft(true));
+
+let trialEpoch=0,trialContext=null,trialPrevious=[],trialAnswer=null,trialTargets=[];
+function clearTrial(){
+ ++trialEpoch;trialContext=null;trialPrevious=[];trialAnswer=null;trialTargets=[];
+ $('trial-form').reset();$('trial-result').replaceChildren();$('trial-alias').hidden=true;$('trial-alias-target').replaceChildren();
+}
+function closeTrial(){clearTrial();$('trial-panel').hidden=true;$('trial-suggestions').replaceChildren();}
+async function openTrial(){
+ const owner=profileId,epoch=++trialEpoch;
+ if(!owner||owner!==$('profile').value)return;
+ const docs=await call('documents:list',owner);
+ if(epoch!==trialEpoch||owner!==profileId||owner!==$('profile').value)return;
+ clearTrial();
+ $('trial-suggestions').replaceChildren(...trialSuggestions(docs).map(question=>button(question,()=>{
+  $('trial-question').value=question;return runTrial(question);
+ })));
+ $('trial-panel').hidden=false;$('trial-panel').scrollIntoView({block:'nearest'});$('trial-question').focus();
+}
+async function runTrial(input,confirmedProject){
+ const question=input.trim(),owner=profileId;
+ if(!question)throw Error('请输入要试问的问题。');
+ if(!owner||owner!==$('profile').value||$('trial-panel').hidden)return;
+ const epoch=++trialEpoch,out=$('trial-result');
+ trialAnswer=null;trialTargets=[];$('trial-alias').hidden=true;out.textContent='正在查找本地资料…';
+ const isCurrent=()=>epoch===trialEpoch&&owner===profileId&&owner===$('profile').value&&!$('trial-panel').hidden;
+ let result,qa;
+ try{
+  [result,qa]=await Promise.all([call('answer:trial',{profileId:owner,question,confirmedProject,
+   conditions:confirmedProject?{...conditions(),project:confirmedProject}:conditions(),previous:trialPrevious,context:trialContext}),call('qa:list',owner)]);
+ }catch(error){if(isCurrent())out.textContent=error.message;return;}
+ if(!isCurrent())return;
+ const row=document.createElement('div'),heading=document.createElement('strong'),meta=document.createElement('p'),detail=document.createElement('p');
+ row.className='record';
+ heading.textContent=question;
+ meta.className='muted';meta.textContent=[result.needsProjectClarification?'待确认项目':result.route,...Object.values(result.conditions)].filter(Boolean).join(' · ');
+ row.append(heading,meta,detail);out.replaceChildren(row);
+ if(result.needsProjectClarification){
+  detail.textContent=result.projectChoices?.length?'这道题指的是哪个项目？':'请在问题里写明项目名称，再试问。';
+  for(const project of result.projectChoices||[])row.append(button(project,()=>runTrial(question,project)));
+  return;
+ }
+ if(result.resetConversation)trialPrevious=[];
+ const contextualQuestion=result.project&&!question.includes(result.project)?'关于'+result.project+'：'+question:question;
+ trialPrevious.push({role:'user',content:contextualQuestion});
+ // Keep the turn boundary used by live routing even when there is no local answer text.
+ trialPrevious.push({role:'assistant',content:result.answer||''});trialPrevious=trialPrevious.slice(-6);
+ trialContext={profileId:owner,knowledgeRevision:result.knowledgeRevision,project:result.project};
+ detail.textContent=result.decision==='direct'?result.answer:result.items.length?'面试时会参考下列材料。请检查原文是否包含题目所需的事实。':'当前没有可引用的本地材料。可补充原文或保存一条自己的问答。';
+ if(result.decision!=='direct' && result.reasons?.length){
+  const reason=document.createElement('p');reason.className='muted';reason.textContent=result.reasons.join('。');row.append(reason);
+ }
+ if(result.items.length){
+  const citations=document.createElement('div');citations.className='citations';renderCitations(result.items,citations);
+  row.append(citations);
+ }
+ const canonicalQuestion=text=>text.normalize('NFC').trim().replace(/\s+/gu,' ');
+ trialTargets=qa.filter(item=>item.enabled&&![item.question,...item.aliases].some(text=>canonicalQuestion(text)===canonicalQuestion(question)));
+ if(trialTargets.length){
+  trialAnswer={owner,question:canonicalQuestion(question)};
+  const select=$('trial-alias-target');
+  select.replaceChildren(new Option('选择含义和适用条件一致的问答',''),...trialTargets.map(item=>new Option([item.question,...Object.values(item.conditions)].join(' · '),item.id)));
+  $('trial-alias-edit').disabled=true;$('trial-alias').hidden=false;
+ }
+}
+$('trial-close').onclick=closeTrial;$('trial-new-topic').onclick=()=>{clearTrial();$('trial-question').focus();};
+$('trial-form').onsubmit=action(e=>{e.preventDefault();return runTrial($('trial-question').value);});
+$('trial-alias-target').onchange=()=>{$('trial-alias-edit').disabled=!$('trial-alias-target').value;};
+$('trial-alias-edit').onclick=action(async()=>{
+ const item=trialTargets.find(row=>row.id===$('trial-alias-target').value),trial=trialAnswer;
+ if(!item||!trial||trial.owner!==profileId||trial.owner!==$('profile').value)return;
+ const latest=(await call('qa:list',trial.owner)).find(row=>row.id===item.id);
+ if(trialAnswer!==trial||trial.owner!==profileId||trial.owner!==$('profile').value)return;
+ if(latest?.revision!==item.revision)throw Error('这条问答已更新，请重新试问后选择。');
+ loadQAEditor(item);
+ $('qa-aliases').value=[...item.aliases,trial.question].join('\n');$('qa-confirm').checked=false;
+ $('editor-title').scrollIntoView({block:'nearest'});$('qa-aliases').focus();
+ notice('请核对原答案及适用条件，确认一致后勾选并保存。');
+});
+$('open-trial').onclick=action(openTrial);
+$('prep-trial').onclick=action(async()=>{showPage('knowledge');await refreshKnowledge();await openTrial();});
+function showCommon(){const term=$('common-filter').value.trim().toLowerCase(),list=$('common-results');list.replaceChildren();
+ for(const entry of commonEntries||[]){if(![entry.question,entry.topic,...entry.aliases].join(' ').toLowerCase().includes(term))continue;
+ const d=document.createElement('details'),s=document.createElement('summary'),p=document.createElement('p');s.textContent=entry.topic+' · '+entry.question;p.textContent=entry.answer+'（110 题高频重点版第 '+entry.id+' 题）';d.append(s,p);list.append(d);}
+ if(!list.children.length)list.textContent='没有找到匹配题目。';}
+$('common-bank').ontoggle=action(async()=>{if($('common-bank').open){commonEntries??=await call('common:list');showCommon();}});
+$('common-filter').oninput=showCommon;
+$('qa-form').onsubmit=action(async e=>{
+ e.preventDefault();
+ const owner=profileId, editing=qaId;
+ const value={profileId:owner,id:editing?.id,revision:editing?.revision,enabled:editing?.enabled,question:$('qa-question').value,answer:$('qa-answer').value,
+   aliases:$('qa-aliases').value.split('\n').map(s=>s.trim()).filter(Boolean),aliasesConfirmed:$('qa-confirm').checked,
+   conditions:{...(editing?.conditions?.role?{role:editing.conditions.role}:{}),...conditions('qa')}};
+ await cancelAnswer();if(owner!==profileId||editing!==qaId)return;
+ const saved=await call('qa:save',value);
+ if(owner!==profileId||editing!==qaId)return;
+ resetEditor();await refreshKnowledge();notice(saved.unchanged?'已有相同问答，已保留原记录。':'问答已保存。');
+});
+$('doc-form').onsubmit=action(async e=>{e.preventDefault();await cancelAnswer();await call('documents:save',{profileId,title:$('doc-title').value,text:$('doc-text').value,format:'txt'});$('doc-form').reset();await refreshKnowledge();notice('资料已保存。');});
+async function importDocument(resume){
+ const owner=profileId;
+ if(!owner||owner!==$('profile').value)return;
+ const result=await call('documents:import',{profileId:owner,resume});
+ if(!result||owner!==profileId||owner!==$('profile').value)return;
+ closeTrial();showPage('knowledge');
+ if(resume){
+  const docs=await call('documents:list',owner);
+  if(owner!==profileId||owner!==$('profile').value)return;
+  openDrafts(result,docs);
+ }
+ await refreshKnowledge();
+ if(owner===profileId&&owner===$('profile').value)notice(resume?'简历原文已导入。请核对摘要及项目卡，再保存。':'资料已导入并加入本地检索。');
+}
+$('doc-import').onclick=action(()=>importDocument(false));
+$('resume-import').onclick=$('prep-resume-import').onclick=action(()=>importDocument(true));
+let bulkRevision=0, bulkPlan=null;
+$('open-qa-bulk').onclick=()=>{$('qa-bulk').open=true;$('qa-paste').focus();};
+function resetBulk(clearInput=false){
+ bulkRevision++;bulkPlan=null;$('qa-bulk-rows').replaceChildren();$('qa-bulk-summary').textContent='';
+ $('qa-commit').hidden=true;$('qa-commit').disabled=false;
+ if(clearInput){$('qa-paste').value='';$('qa-file').value='';}
+}
+function showBulkGroup(group){
+ const box=document.createElement('details'),summary=document.createElement('summary');
+ const labels={new:'新增',duplicate:'重复',conflict:'冲突'};
+ const states=[...new Set(group.rows.map(r=>labels[r.status]))].join('、');
+ const conditionNames={project:'项目',technologyVersion:'技术版本',role:'角色'};
+ const scope=Object.entries(group.conditions).map(([k,v])=>conditionNames[k]+'：'+v).join(' / ');
+ box.className='record';
+ summary.textContent=states+' · '+group.question+(scope?'（'+scope+'）':'');box.append(summary);
+ for(const [i,row] of group.existing.entries()){
+   const p=document.createElement('p');p.textContent='现有答案'+(group.existing.length>1?' '+(i+1):'')+(row.enabled?'':'（已停用）')+'：'+row.answer;box.append(p);
+ }
+ for(const v of group.variants){
+   const p=document.createElement('p');p.textContent='第 '+v.lineNumbers.join('、')+' 条答案：'+v.answer;box.append(p);
+ }
+ if(group.conflict){
+   box.open=true;
+   if(group.existing.length>1){
+     const p=document.createElement('p');p.textContent='题库里已有多条同题同条件记录。本组将跳过，请从列表编辑原题。';box.append(p);
+   }else{
+     const label=document.createElement('label'),select=document.createElement('select');label.textContent='处理方式';
+     select.dataset.group=String(group.rows[0].index);
+     select.add(new Option(group.existing.length?'保留现有答案':'跳过这组题',''));
+     for(const v of group.variants)select.add(new Option('使用第 '+(v.index+1)+' 条答案',String(v.index)));
+     label.append(select);box.append(label);
+   }
+ }
+ $('qa-bulk-rows').append(box);
+}
+async function previewBulk(input,format,owner,revision){
+ const request={profileId:owner,text:input,format},preview=await call('qa:preview',request);
+ if(revision!==bulkRevision||owner!==profileId)return;
+ bulkPlan={...request,token:preview.token};
+ const c=preview.counts;
+ $('qa-bulk-summary').textContent=`共 ${c.new+c.duplicate+c.conflict} 条 · 新增 ${c.new} · 重复 ${c.duplicate} · 冲突 ${c.conflict}。展开题目可核对答案。`;
+ preview.groups.forEach(showBulkGroup);$('qa-commit').hidden=false;
+}
+$('qa-paste').oninput=()=>{resetBulk();$('qa-file').value='';};
+$('qa-preview').onclick=action(async()=>{resetBulk();$('qa-file').value='';await previewBulk($('qa-paste').value,'paste',profileId,bulkRevision);});
+$('qa-file').onchange=action(async()=>{
+ const file=$('qa-file').files[0];resetBulk();if(!file)return;
+ const owner=profileId,revision=bulkRevision;
+ if(file.size>4*1024*1024)throw Error('文件过大，每次最多导入100万字符');
+ const format=file.name.split('.').at(-1).toLowerCase();
+ const input=await file.text();
+ if(owner!==profileId||revision!==bulkRevision)return;
+ $('qa-file').value='';await previewBulk(input,format,owner,revision);
+});
+$('qa-commit').onclick=action(async()=>{
+ const plan=bulkPlan;if(!plan||plan.profileId!==profileId||$('qa-commit').disabled)return;
+ const choices={};
+ for(const select of $('qa-bulk-rows').querySelectorAll('select'))if(select.value!=='')choices[select.dataset.group]=Number(select.value);
+ $('qa-commit').disabled=true;
+ try{
+   const r=await call('qa:import',{...plan,choices});
+   if(plan!==bulkPlan||plan.profileId!==profileId)return;
+   resetBulk(plan.format==='paste');await refreshKnowledge();
+   if(plan.profileId===profileId)notice(`导入完成。新增 ${r.created} 条，更新 ${r.updated} 条，跳过 ${r.skipped} 条。`);
+ }finally{if(plan===bulkPlan)$('qa-commit').disabled=false;}
+});
+$('backup-export').onclick=action(async()=>{if(await call('backup:export'))notice('资料备份已保存，不含密钥、设置与历史。');});
+$('backup-import').onclick=action(async()=>{const result=await call('backup:import');if(result){await refreshProfiles();await refreshKnowledge();notice(`已恢复 ${result.importedProfiles} 个人物，现有资料未被覆盖。`);}});
+function hasSentenceTime(row){
+ return Number.isSafeInteger(row.firstSentenceMs) && row.firstSentenceMs>=0 && !row.awaitedProjectChoice;
+}
+function historyTiming(row){
+ const kind=row.submission?.kind;
+ if(!kind)return '首句未记录';
+ if(!['voice-auto','transcript-click'].includes(kind))return '语音计时不适用';
+ if(row.awaitedProjectChoice)return '等待人工确认项目，未计时';
+ if(!hasSentenceTime(row))return '首句未计时';
+ const seconds=(row.firstSentenceMs/1000).toFixed(2);
+ return '估计说完到首句 '+seconds+' 秒'+(kind==='transcript-click'?'（含点击前等待）':'');
+}
+let historyEpoch=0,historyOwner=null;
+function clearHistoryView(){
+ ++historyEpoch;historyOwner=null;
+ $('history-list').replaceChildren();$('history-count').textContent='';
+ $('history-session').replaceChildren(new Option('全部场次',''));$('history-order').value='recent';
+}
+async function refreshHistory(){
+ const owner=profileId,list=$('history-list'),scope=$('history-session');
+ if(historyOwner!==owner){clearHistoryView();historyOwner=owner;}
+ const epoch=++historyEpoch;
+ if(!owner)return;
+ const rows=await call('history:list',owner);
+ if(epoch!==historyEpoch||owner!==profileId||owner!==$('profile').value)return;
+ const selected=scope.value,sessions=new Map();
+ // Rows are newest first. Each label uses the earliest retained answer in that meeting.
+ for(const row of rows)if(row.sessionId)sessions.set(row.sessionId,row.createdAt);
+ scope.replaceChildren(new Option('全部场次',''));
+ for(const [id,date] of sessions)scope.add(new Option(new Date(date).toLocaleString()+' 首条记录',id));
+ if(sessions.has(selected))scope.value=selected;
+ const scoped=scope.value?rows.filter(row=>row.sessionId===scope.value):rows;
+ const automatic=scoped.filter(row=>row.submission?.kind==='voice-auto');
+ const measured=automatic.filter(hasSentenceTime);
+ const ranked=$('history-order').value==='slowest';
+ const visible=ranked?measured.sort((a,b)=>b.firstSentenceMs-a.firstSentenceMs):scoped;
+ $('history-count').textContent=`自动语音题共 ${automatic.length} 道，其中 ${measured.length} 道有首句计时。`;
+ list.replaceChildren();
+ for(const row of visible){
+  const d=document.createElement('details'),s=document.createElement('summary'),p=document.createElement('p');
+  d.className='record';s.textContent=[row.question,row.answerRoute,submissionLabel(row),historyTiming(row),new Date(row.createdAt).toLocaleString()].filter(Boolean).join(' · ');
+  p.textContent=row.answer;d.append(s,p);
+  const details=submissionDetails(row.submission);if(details)d.append(details);
+  d.append(button('存为我的问答',async()=>{
+   if(owner!==profileId||owner!==$('profile').value)return;
+   showPage('knowledge');closeDrafts();closeTrial();loadQAEditor({...row,id:undefined});
+   $('editor-title').scrollIntoView({block:'nearest'});$('qa-answer').focus();
+   notice('请核对问题、答案及适用条件，确认本人事实后再保存。');
+   await refreshKnowledge();
+  }));
+  d.append(button('删除记录',async()=>{
+   if(owner!==profileId||owner!==$('profile').value||!confirm('删除这条文字记录？'))return;
+   await call('history:delete',{profileId:owner,id:row.id});await refreshHistory();
+  }));
+  list.append(d);
+ }
+ if(!visible.length)list.textContent=ranked?'当前范围没有可比较首句耗时的自动语音题。':'暂无已完成的问答记录。';
+}
+$('history-order').onchange=$('history-session').onchange=action(refreshHistory);
+$('refresh-history').onclick=action(refreshHistory);
+async function loadSettings(){const s=await call('settings:get');$('base-url').value=s.baseURL;$('model').value=s.model;$('asr-base-url').value=s.asrBaseURL;$('vision-base-url').value=s.visionBaseURL;$('vision-model').value=s.visionModel;$('key-status').textContent='密钥来源：'+s.keySource;$('asr-key-status').textContent=s.asrKeyConfigured?'已读取百炼配置；使用北京实时语音服务。':'尚未配置百炼密钥。';}
+$('settings-form').onsubmit=action(async e=>{e.preventDefault();await stopAudio();await cancelAnswer();await call('settings:save',{baseURL:$('base-url').value,model:$('model').value,apiKey:$('api-key').value,asrKey:$('asr-key').value,asrBaseURL:$('asr-base-url').value,visionBaseURL:$('vision-base-url').value,visionModel:$('vision-model').value,visionKey:$('vision-key').value});for(const id of ['api-key','asr-key','vision-key'])$(id).value='';await loadSettings();notice('服务设置已保存，密钥未写入明文文件。');});
+window.addEventListener('beforeunload',()=>audio.end());
+for(const b of document.querySelectorAll('.tray-button'))b.onclick=action(async()=>{
+ if(phase==='running'){
+  if(manual){setPhase('paused');await cancelAnswer();}else await audio.pause();
+ }
+ if(['starting','running','ending'].includes(phase))return;
+ await call('window:to-tray');
+});
+async function init(){showPage('prepare');setPhase('outside');await refreshProfiles();const info=await call('app:info');for(const b of document.querySelectorAll('.tray-button'))b.hidden=!info.trayAvailable;$('protection').textContent=info.protected?'窗口保护已开启 · 共享效果待实测':'窗口保护未开启';$('data-path').textContent=info.dataPath;for(const d of await call('capture:displays')){const o=document.createElement('option');o.value=d.id;o.textContent=d.label+(d.primary?'（主屏）':'');$('display').append(o);}if(!info.shortcutRegistered)notice('截图快捷键被其他软件占用，可使用“框选截图”按钮。');await loadSettings();document.body.dataset.ready='true';}
+init().catch(e=>notice('初始化失败：'+e.message));

@@ -1,0 +1,27 @@
+const { contextBridge, ipcRenderer } = require('electron');
+
+const channels = new Set(['window:to-tray','app:info', 'profiles:list', 'profiles:save', 'profiles:delete',
+  'documents:list', 'documents:save', 'documents:delete', 'documents:import',
+  'qa:list', 'qa:save', 'qa:delete', 'qa:preview', 'qa:import', 'knowledge:search', 'common:list',
+  'history:list', 'history:delete', 'settings:get', 'settings:save',
+  'answer:start', 'answer:trial', 'answer:cancel', 'answer:first-sentence', 'capture:start', 'capture:displays', 'backup:export', 'backup:import',
+  'asr:start', 'asr:stop']);
+const events = new Set(['answer:event', 'capture:result', 'capture:cancelled', 'capture:error', 'asr:transcript', 'asr:status']);
+contextBridge.exposeInMainWorld('assistant', {
+  invoke(channel, value) {
+    if (!channels.has(channel)) throw new Error('不支持的操作');
+    return ipcRenderer.invoke(channel, value);
+  },
+  on(channel, callback) {
+    if (!events.has(channel)) throw new Error('不支持的事件');
+    const listener = (_event, value) => callback(value);
+    ipcRenderer.on(channel, listener);
+    return () => ipcRenderer.removeListener(channel, listener);
+  },
+  audioFrame: frame => ipcRenderer.send('asr:frame', frame)
+});
+contextBridge.exposeInMainWorld('captureRegion', {
+  submit: rect => ipcRenderer.invoke('capture:region-submit', rect),
+  cancel: () => ipcRenderer.invoke('capture:cancel'),
+  image: () => ipcRenderer.invoke('capture:region-image')
+});

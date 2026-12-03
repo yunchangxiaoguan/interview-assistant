@@ -1,0 +1,290 @@
+'use strict';
+const { randomUUID } = require('node:crypto');
+const MAX_FRAME_SAMPLES = 1600; // 100 ms at 16 kHz
+const MAX_FRAME_BYTES = MAX_FRAME_SAMPLES * 2;
+const UPLOAD_GRACE_MS = 200; // At most two more typical frames while the socket drains.
+const WIRE_ALLOWANCE_PER_FRAME = 16; // Client WebSocket framing, including masking.
+
+// Official protocol read 2026-11-17:
+// https://help.aliyun.com/zh/model-studio/websocket-for-paraformer-real-time-service
+// https://help.aliyun.com/zh/model-studio/paraformer-client-events
+// https://help.aliyun.com/zh/model-studio/paraformer-server-events
+// The current documentation specifies Beijing workspace domains, not a guessed
+// international/default hostname. Never follow redirects with credentials.
+function resolveASRURL(baseURL) {
+  let parsed;
+  try { parsed = new URL(baseURL); } catch { throw new Error('请配置已核实的百炼北京业务空间地址'); }
+  if (!['https:', 'wss:'].includes(parsed.protocol) || parsed.username || parsed.password || parsed.port
+    || !/^ws-[a-z0-9]+\.cn-beijing\.maas\.aliyuncs\.com$/.test(parsed.hostname)) {
+    throw new Error('ASR仅接受已核实的百炼北京业务空间官方域名');
+  }
+  return `wss://${parsed.hostname}/api-ws/v1/inference`;
+}
+
+function createASR({ apiKey = process.env.DASHSCOPE_API_KEY,
+  url = process.env.DASHSCOPE_BASE_URL, model = 'paraformer-realtime-v2',
+  format = 'pcm',
+  vocabularyId = process.env.DASHSCOPE_ASR_VOCABULARY_ID || '',
+  onTranscript = () => {}, onStatus = () => {}, WebSocketImpl,
+  connectTimeoutMs = 10000, maxBufferAgeMs = 1000, maxBufferedBytes = 32000,
+  idleTimeoutMs = 30000 } = {}) {
+  if (typeof apiKey !== 'string' || !apiKey.trim()) throw new Error('未配置百炼API密钥');
+  if (model !== 'paraformer-realtime-v2') throw new Error('此适配器当前仅验证Paraformer实时v2协议');
+  if (!['pcm','opus'].includes(format)) throw new Error('语音传输格式无效');
+  if (typeof vocabularyId !== 'string' || (vocabularyId.trim() && !/^[a-z0-9_-]{1,256}$/i.test(vocabularyId.trim()))) {
+    throw new Error('百炼语音热词列表 ID 格式无效');
+  }
+  const hotwords = vocabularyId.trim();
+  const hardPCMBytes = maxBufferedBytes + Math.min(maxBufferedBytes, 2 * MAX_FRAME_BYTES);
+  // Also cap the actual sender queue. The extra bytes cover framing, not additional audio.
+  const hardWireBytes = hardPCMBytes + Math.ceil(hardPCMBytes / MAX_FRAME_BYTES) * WIRE_ALLOWANCE_PER_FRAME;
+  const endpoint = resolveASRURL(url);
+  const WS = WebSocketImpl || require('ws');
+  let active = null;
+  const status = (task, state, code, message, diagnostics) => onStatus({
+    sessionId: task.sessionId, generation: task.generation, source: task.source,
+    state, code, message, model, format, ...(diagnostics && { diagnostics })
+  });
+  const clearTimers = task => {
+    clearTimeout(task.startTimer); clearTimeout(task.uploadTimer); clearInterval(task.idleTimer); clearInterval(task.pingTimer);
+    task.writes.clear();
+    if (task.signal && task.abortListener) task.signal.removeEventListener('abort', task.abortListener);
+  };
+  function terminate(task) {
+    try { task.ws?.terminate(); } catch { /* closed already */ }
+  }
+  function fail(task, code, message, diagnostics) {
+    if (active !== task) return;
+    active = null; task.accepting = false; task.queue.length = 0; task.queueBytes = 0;
+    clearTimers(task);
+    const error = new Error(message); error.code = code;
+    task.reject(error);
+    terminate(task);
+    status(task, 'error', code, message, diagnostics);
+  }
+  function sendJSON(task, value) {
+    try { task.ws.send(JSON.stringify(value)); return true; }
+    catch { fail(task, 'ASR_SEND_FAILED', '识别连接发送失败，请重新开始'); return false; }
+  }
+  function failBackpressure(task, trigger, now, frameBytes = 0) {
+    const first = task.writes.values().next().value;
+    fail(task, 'ASR_BACKPRESSURE', '识别上传积压，已停止本次连接，避免延迟旧问题', {
+      trigger, bufferedBytes: task.ws.bufferedAmount, queuedPCMBytes: task.queuedPCMBytes, frameBytes,
+      maxBufferedBytes, hardPCMBytes, hardWireBytes, frameSequence: task.sequence,
+      oldestWriteMs: first ? Math.round(now - first.at) : null,
+      pressureMs: task.pressureSince === null ? null : Math.round(now - task.pressureSince),
+      arrivalGapMs: task.arrivalGapMs, captureLagDeltaMs: task.captureLagDeltaMs
+    });
+  }
+  function checkUpload(task, now = performance.now()) {
+    if (active !== task || !task.accepting) return false;
+    const first = task.writes.values().next().value;
+    const ageLimitAt = first ? first.at + maxBufferAgeMs : null;
+    let deadline = ageLimitAt;
+    if (first && (task.queuedPCMBytes >= maxBufferedBytes || now >= ageLimitAt)) {
+      task.pressureSince ??= Math.min(now, ageLimitAt);
+      deadline = task.pressureSince + UPLOAD_GRACE_MS;
+      if (now >= deadline) { failBackpressure(task, 'sustained', now); return false; }
+    } else {
+      task.pressureSince = null;
+    }
+    if (task.uploadDeadline !== deadline) {
+      clearTimeout(task.uploadTimer);
+      task.uploadDeadline = deadline;
+      if (deadline !== null) {
+        task.uploadTimer = setTimeout(() => {
+          task.uploadDeadline = null;
+          checkUpload(task);
+        }, Math.max(1, Math.ceil(deadline - now)));
+        task.uploadTimer.unref?.();
+      }
+    }
+    return true;
+  }
+  function sendAudio(task, bytes, pcmBytes) {
+    if (active !== task || !task.accepting || !task.ready) return false;
+    if (task.ws.readyState !== 1) {
+      fail(task, 'ASR_DISCONNECTED', '识别连接已断开，请重新开始'); return false;
+    }
+    const now = performance.now();
+    if (!checkUpload(task, now)) return false;
+    if (task.queuedPCMBytes + pcmBytes > hardPCMBytes) { failBackpressure(task, 'hard-pcm', now, pcmBytes); return false; }
+    if (task.ws.bufferedAmount + bytes.length + WIRE_ALLOWANCE_PER_FRAME > hardWireBytes) {
+      failBackpressure(task, 'hard-transport', now, bytes.length); return false;
+    }
+    const write = { at: now, bytes: pcmBytes };
+    task.writes.add(write); task.queuedPCMBytes += write.bytes;
+    try {
+      task.ws.send(bytes, { binary: true }, error => {
+        if (active !== task || !task.writes.delete(write)) return;
+        task.queuedPCMBytes -= write.bytes;
+        if (error) fail(task, 'ASR_SEND_FAILED', '识别音频上传失败，请重新开始');
+        else checkUpload(task);
+      });
+      return checkUpload(task);
+    } catch { fail(task, 'ASR_SEND_FAILED', '识别音频上传失败，请重新开始'); return false; }
+  }
+  function transcript(task, event) {
+    const sentence = event.payload?.output?.sentence;
+    if (!sentence || sentence.heartbeat || typeof sentence.text !== 'string' || !sentence.text.trim()) return;
+    const begin = sentence.begin_time;
+    if (!Number.isFinite(begin) || begin < 0 || sentence.text.length > 32768) return;
+    const final = sentence.sentence_end === true;
+    const previous = task.segments.get(begin);
+    // Older known fragments can still finish or be revised after a following fragment.
+    if (begin < task.latestFinalBegin && !(final && previous)) return;
+    if (previous?.final && !final) return;
+    if (previous?.text === sentence.text && previous.final === final) return;
+    const revision = (previous?.revision || 0) + 1;
+    task.segments.set(begin, { text: sentence.text, final, revision });
+    if (final) task.latestFinalBegin = Math.max(task.latestFinalBegin, begin);
+    if (task.segments.size > 128) task.segments.delete(task.segments.keys().next().value);
+    const wordEnd = sentence.words?.at(-1)?.end_time;
+    const end = Number.isFinite(sentence.end_time) ? sentence.end_time : Number.isFinite(wordEnd) ? wordEnd : null;
+    onTranscript({ sessionId: task.sessionId, generation: task.generation, source: task.source,
+      segmentId: `${task.taskId}:${begin}`, revision, text: sentence.text, isFinal: final,
+      providerStartMs: begin, providerEndMs: end,
+      audioStartMs: task.audioOrigin === null ? null : task.audioOrigin + begin,
+      audioEndMs: task.audioOrigin === null || end === null ? null : task.audioOrigin + end,
+      captureTimeEstimated: task.captureTimeEstimated, audioClock: 'main-monotonic',
+      sourceCaptureStartMs: task.sourceCaptureStartMs, receivedAtMs: performance.now() });
+  }
+  function start({ sessionId, generation, source, signal } = {}) {
+    if (active) return Promise.reject(new Error('该声音来源的识别连接已经启动'));
+    if (typeof sessionId !== 'string' || !sessionId || sessionId.length > 128
+      || !Number.isInteger(generation) || generation < 1 || !['system', 'mic'].includes(source)) {
+      return Promise.reject(new Error('识别会话标识或声音来源无效'));
+    }
+    if (signal?.aborted) return Promise.reject(Object.assign(new Error('识别已取消'), { code: 'ASR_CANCELLED' }));
+    const task = active = { sessionId, generation, source, signal, taskId: randomUUID(), accepting: true,
+      ready: false, queue: [], queueBytes: 0, sequence: -1, audioOrigin: null, captureTimeEstimated: true,
+      segments: new Map(), latestFinalBegin: -1, lastFrameAt: performance.now(),
+      writes: new Set(), queuedPCMBytes: 0, uploadDeadline: null, pressureSince: null };
+    const ready = new Promise((resolve, reject) => { task.resolve = resolve; task.reject = reject; });
+    task.startTimer = setTimeout(() => fail(task, 'ASR_START_TIMEOUT', '识别服务启动超时，请检查网络、地域及模型权限'), connectTimeoutMs);
+    task.abortListener = () => { stop(); };
+    signal?.addEventListener('abort', task.abortListener, { once: true });
+    status(task, 'connecting', 'ASR_CONNECTING', '正在连接百炼语音识别');
+    try {
+      task.ws = new WS(endpoint, { headers: { Authorization: `Bearer ${apiKey.trim()}` },
+        // PCM is already capped at 32 KB/s. Avoid queuing audio behind optional WebSocket compression.
+        handshakeTimeout: connectTimeoutMs, followRedirects: false, perMessageDeflate: false, maxPayload: 1024 * 1024 });
+    } catch { fail(task, 'ASR_CONNECT_FAILED', '无法创建识别连接'); return ready; }
+    task.ws.on('open', () => {
+      if (active !== task || !task.accepting) { terminate(task); return; }
+      sendJSON(task, { header: { action: 'run-task', task_id: task.taskId, streaming: 'duplex' }, payload: {
+        task_group: 'audio', task: 'asr', function: 'recognition', model,
+        // Existing vocabulary created for this model and Beijing workspace. Opt in by ID only.
+        // https://help.aliyun.com/zh/model-studio/vocabulary-http-api
+        parameters: { format, sample_rate: 16000, heartbeat: true,
+          semantic_punctuation_enabled: false, max_sentence_silence: 800, ...(hotwords && { vocabulary_id: hotwords }) }, input: {}
+      } });
+    });
+    task.ws.on('message', (raw, isBinary) => {
+      if (isBinary) return;
+      let event;
+      try { event = JSON.parse(raw.toString()); } catch { fail(task, 'ASR_BAD_EVENT', '识别服务返回无效事件'); return; }
+      if (event.header?.task_id !== task.taskId) return;
+      const type = event.header.event;
+      if (type === 'task-finished' && task.finishing) { task.finishClose?.(); return; }
+      if (active !== task || !task.accepting) return;
+      if (type === 'task-failed') {
+        // Do not display the remote message, which can echo request content.
+        const code = /^[A-Z0-9_]{1,64}$/.test(event.header.error_code || '') ? event.header.error_code : 'ASR_TASK_FAILED';
+        fail(task, code, '识别任务失败，请检查模型开通、余额、地域与网络' +
+          (hotwords ? '，并核对热词列表是否属于当前业务空间和识别模型' : ''));
+      } else if (type === 'task-started' && !task.ready) {
+        clearTimeout(task.startTimer);
+        if (task.queue.length && performance.now() - task.queue[0].at > maxBufferAgeMs) {
+          fail(task, 'ASR_STALE_BUFFER', '识别连接等待过久，已丢弃积压音频，请重新开始'); return;
+        }
+        task.ready = true;
+        for (const frame of task.queue) if (!sendAudio(task, frame.bytes, frame.pcmBytes)) return;
+        task.queue.length = 0; task.queueBytes = 0;
+        task.lastFrameAt = performance.now();
+        task.idleTimer = setInterval(() => {
+          if (performance.now() - task.lastFrameAt > idleTimeoutMs) fail(task, 'ASR_AUDIO_IDLE', '长时间未收到采集音频，识别连接已停止');
+        }, Math.min(5000, idleTimeoutMs));
+        task.idleTimer.unref?.();
+        task.alive = true;
+        task.ws.on('pong', () => { task.alive = true; });
+        task.pingTimer = setInterval(() => {
+          if (!task.alive) { fail(task, 'ASR_NETWORK_TIMEOUT', '识别连接无响应，请重新开始'); return; }
+          task.alive = false;
+          try { task.ws.ping(); } catch { fail(task, 'ASR_NETWORK_TIMEOUT', '识别连接无响应，请重新开始'); }
+        }, 15000);
+        task.pingTimer.unref?.();
+        status(task, 'ready', 'ASR_READY', '语音识别连接已就绪');
+        task.resolve({ sessionId, generation, source, model });
+      } else if (type === 'result-generated' && task.ready) transcript(task, event);
+      else if (type === 'task-finished') fail(task, 'ASR_UNEXPECTED_END', '识别任务已结束，请重新开始');
+    });
+    task.ws.on('error', () => fail(task, 'ASR_CONNECTION_ERROR', '识别连接失败，请检查凭据、地域、网络及服务权限'));
+    task.ws.on('close', () => {
+      task.finishClose?.();
+      fail(task, 'ASR_DISCONNECTED', '识别连接已断开，请重新开始');
+    });
+    return ready;
+  }
+  function sendFrame(frame) {
+    const task = active;
+    if (!task || !task.accepting || frame?.sessionId !== task.sessionId || frame.generation !== task.generation || frame.source !== task.source) return false;
+    if (!Number.isInteger(frame.sequence) || frame.sequence < 0 || frame.sequence <= task.sequence) return false;
+    if (frame.sequence !== task.sequence + 1 || frame.sampleRate !== 16000 || frame.channels !== 1
+      || frame.format !== (format==='opus'?'ogg_opus':'pcm_s16le') || !Number.isInteger(frame.validSamples) || frame.validSamples < 1 || frame.validSamples > MAX_FRAME_SAMPLES) {
+      fail(task, 'ASR_INVALID_FRAME', '音频格式或帧序号不连续，请重新开始'); return false;
+    }
+    let bytes;
+    if (frame.data instanceof ArrayBuffer) bytes = Buffer.from(frame.data);
+    else if (ArrayBuffer.isView(frame.data)) bytes = Buffer.from(frame.data.buffer, frame.data.byteOffset, frame.data.byteLength);
+    else { fail(task, 'ASR_INVALID_FRAME', '音频数据格式无效'); return false; }
+    const pcmBytes=frame.validSamples*2;
+    if (format==='opus' ? (bytes.length<28||bytes.length>8192||bytes.toString('ascii',0,4)!=='OggS') : bytes.length!==pcmBytes) {
+      fail(task, 'ASR_INVALID_FRAME', '音频格式或有效长度不一致'); return false;
+    }
+    const arrivedAt = performance.now();
+    if (task.sequence === -1) {
+      // Renderer performance.now() has a different origin. Anchor to this
+      // process's receipt time instead of silently subtracting different clocks.
+      task.sourceCaptureStartMs = Number.isFinite(frame.captureStartMs) ? frame.captureStartMs : null;
+      task.firstFrameAt = arrivedAt;
+      task.audioOrigin = arrivedAt - frame.validSamples / 16;
+      task.captureTimeEstimated = true;
+    }
+    task.arrivalGapMs = task.sequence === -1 ? null : Math.round(arrivedAt - task.lastFrameAt);
+    // Compare elapsed time within each clock. Neither estimate controls the upload limit.
+    task.captureLagDeltaMs = task.sourceCaptureStartMs !== null && Number.isFinite(frame.captureStartMs)
+      ? Math.round((arrivedAt - task.firstFrameAt) - (frame.captureStartMs - task.sourceCaptureStartMs)) : null;
+    task.sequence = frame.sequence; task.lastFrameAt = arrivedAt;
+    if (task.ready) return sendAudio(task, bytes, pcmBytes);
+    if (task.queueBytes + pcmBytes > maxBufferedBytes
+      || (task.queue.length && performance.now() - task.queue[0].at > maxBufferAgeMs)) {
+      fail(task, 'ASR_BUFFER_LIMIT', '识别连接未就绪，音频缓冲已达上限，请重新开始'); return false;
+    }
+    task.queue.push({ bytes: Buffer.from(bytes), pcmBytes, at: performance.now() }); task.queueBytes += pcmBytes;
+    return true;
+  }
+  function stop() {
+    const task = active;
+    if (!task) return Promise.resolve();
+    active = null; task.accepting = false; task.queue.length = 0; task.queueBytes = 0;
+    clearTimers(task);
+    task.reject(Object.assign(new Error('识别已取消'), { code: 'ASR_CANCELLED' }));
+    status(task, 'stopped', 'ASR_STOPPED', '识别已停止，迟到结果将被丢弃');
+    if (!task.ready || task.ws?.readyState !== 1) { terminate(task); return Promise.resolve(); }
+    task.finishing = true;
+    return new Promise(resolve => {
+      const timer = setTimeout(() => task.finishClose(), 1500);
+      task.finishClose = () => {
+        if (!task.finishing) return;
+        task.finishing = false; clearTimeout(timer);
+        terminate(task); resolve();
+      };
+      try { task.ws.send(JSON.stringify({ header: { action: 'finish-task', task_id: task.taskId, streaming: 'duplex' }, payload: { input: {} } })); }
+      catch { task.finishClose(); }
+    });
+  }
+  return { start, sendFrame, stop };
+}
+
+module.exports = { createASR, resolveASRURL };

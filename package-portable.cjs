@@ -1,0 +1,113 @@
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { spawnSync } = require('node:child_process');
+
+const SOURCE_FILES = Object.freeze(['tray.png','main.cjs','preload.cjs','desktop.cjs','capture-main.cjs','capture-session.js','opus-transport.js','asr.cjs','knowledge.cjs','common-bank.cjs','common-bank.json','preparation.js','backup.cjs','document-import.cjs','settings.cjs','providers.cjs','questions.js','index.html','ui.js','styles.css','region.html','region.js','portable-check.cjs']);
+const json = file => JSON.parse(fs.readFileSync(file, 'utf8'));
+const slash = value => value.split(path.sep).join('/');
+const hash = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+function inside(root, file) { const rel = path.relative(root, file); return rel === '' || (!rel.startsWith('..' + path.sep) && rel !== '..' && !path.isAbsolute(rel)); }
+function supported(values, current) { return !values || (!values.includes('!' + current) && (values.every(v => v.startsWith('!')) || values.includes(current))); }
+function packageLocation(root, from, name) {
+  if (!/^(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+$/i.test(name)) throw new Error('Invalid dependency name');
+  let current = from;
+  while (inside(root, current)) {
+    const candidate = path.join(current, 'node_modules', name);
+    if (fs.existsSync(path.join(candidate, 'package.json'))) return candidate;
+    if (current === root) break;
+    current = path.dirname(current);
+  }
+  return null;
+}
+function plan(root = __dirname) {
+  root = path.resolve(root);
+  const pkg = json(path.join(root, 'package.json')), lock = json(path.join(root, 'package-lock.json'));
+  if (lock.lockfileVersion < 2 || !lock.packages) throw new Error('A package-lock v2/v3 is required');
+  if (JSON.stringify(pkg.dependencies || {}) !== JSON.stringify(lock.packages[''].dependencies || {})) throw new Error('package.json production dependencies differ from lockfile');
+  for (const file of [...SOURCE_FILES, 'PORTABLE.md', 'README-student.md']) if (!fs.statSync(path.join(root, file)).isFile()) throw new Error('Missing source: ' + file);
+  const runtime = path.join(root, 'node_modules', 'electron', 'dist');
+  const electron = json(path.join(root, 'node_modules', 'electron', 'package.json'));
+  if (electron.version !== '45.3.3' || pkg.devDependencies?.electron !== electron.version || lock.packages['node_modules/electron']?.version !== electron.version) throw new Error('Expected locked Electron 45.3.3');
+  if (fs.readFileSync(path.join(runtime, 'version'), 'utf8').trim().replace(/^v/, '') !== electron.version) throw new Error('Electron runtime version differs from package');
+  const exe = fs.readFileSync(path.join(runtime, 'electron.exe'));
+  const pe = exe.readUInt32LE(0x3c);
+  if (exe.toString('ascii', pe, pe + 4) !== 'PE\0\0' || exe.readUInt16LE(pe + 4) !== 0x8664) throw new Error('Electron executable must be Windows x64');
+  const packages = new Map(), rootEdges = [];
+  function visit(from, name, optional) {
+    const location = packageLocation(root, from, name);
+    if (!location) { if (optional) return null; throw new Error('Missing required dependency: ' + name); }
+    const relative = slash(path.relative(root, location)), metadata = json(path.join(location, 'package.json')), locked = lock.packages[relative];
+    if (!locked || locked.version !== metadata.version || metadata.name !== name) throw new Error('Dependency not aligned with lockfile: ' + relative);
+    if (!supported(metadata.os, 'win32') || !supported(metadata.cpu, 'x64')) { if (optional) return null; throw new Error('Dependency not compatible with Windows x64: ' + name); }
+    if (!packages.has(relative)) {
+      const record = { path: relative, name, version: metadata.version, license: metadata.license || 'See package metadata', dependencies: [] }; packages.set(relative, record);
+      const deps = { ...metadata.dependencies, ...metadata.optionalDependencies, ...metadata.peerDependencies };
+      for (const dep of Object.keys(deps).sort()) {
+        const isOptional = Object.hasOwn(metadata.optionalDependencies || {}, dep) || (!Object.hasOwn(metadata.dependencies || {}, dep) && !!metadata.peerDependenciesMeta?.[dep]?.optional);
+        const resolved = visit(location, dep, isOptional);
+        record.dependencies.push({ name: dep, optional: isOptional, resolved });
+      }
+    }
+    return relative;
+  }
+  for (const name of Object.keys(pkg.dependencies || {}).sort()) rootEdges.push({ name, optional: false, resolved: visit(root, name, false) });
+  if (packages.has('node_modules/@napi-rs/canvas') && !packages.has('node_modules/@napi-rs/canvas-win32-x64-msvc')) throw new Error('Windows x64 canvas native dependency is missing');
+  return { root, runtime, pkg, lock, electronVersion: electron.version, packages: [...packages.values()].sort((a,b) => a.path.localeCompare(b.path)), rootEdges, sourceFiles: [...SOURCE_FILES], lockHash: hash(path.join(root,'package-lock.json')) };
+}
+function copyTree(source, destination, filter = () => true) {
+  const stat = fs.lstatSync(source);
+  if (stat.isSymbolicLink()) throw new Error('Packaging refuses symlinks: ' + source);
+  if (!filter(source, stat)) return;
+  if (stat.isDirectory()) { fs.mkdirSync(destination, { recursive:true }); for (const item of fs.readdirSync(source).sort()) copyTree(path.join(source,item),path.join(destination,item),filter); }
+  else if (stat.isFile()) { fs.mkdirSync(path.dirname(destination),{recursive:true});fs.copyFileSync(source,destination); }
+  else throw new Error('Unsupported filesystem item: ' + source);
+}
+function files(root, directory = root) {
+  return fs.readdirSync(directory).sort().flatMap(name => { const file = path.join(directory,name),stat=fs.lstatSync(file);if(stat.isSymbolicLink())throw new Error('Unexpected symlink');return stat.isDirectory()?files(root,file):[{path:slash(path.relative(root,file)),size:stat.size,sha256:hash(file)}]; });
+}
+function build({ root = __dirname, zip = false } = {}) {
+  if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('Build on Windows x64');
+  const p = plan(root), stamp = new Date().toISOString().replace(/[-:.]/g,'');
+  if (!fs.readFileSync(path.join(p.root,'main.cjs'),'utf8').includes('./portable-check.cjs')) throw new Error('Integrate packaged --self-test in main.cjs before building');
+  const output = path.join(p.root,'dist',`InterviewAssistant-${p.pkg.version}-win32-x64-${stamp}`);
+  fs.mkdirSync(path.dirname(output),{recursive:true});fs.mkdirSync(output); // Never overwrite an existing build.
+  const app = path.join(output,'resources','app');
+  try {
+    copyTree(p.runtime,output,source => path.basename(source) !== 'default_app.asar');
+    // Electron's Windows app.isPackaged depends on the executable name; keep all runtime assets unchanged.
+    fs.renameSync(path.join(output,'electron.exe'),path.join(output,'InterviewAssistant.exe'));
+    fs.mkdirSync(app,{recursive:true});
+    for(const file of p.sourceFiles) fs.copyFileSync(path.join(p.root,file),path.join(app,file));
+    const productionPackage={name:p.pkg.name,version:p.pkg.version,private:true,description:p.pkg.description,main:p.pkg.main,dependencies:p.pkg.dependencies};
+    fs.writeFileSync(path.join(app,'package.json'),JSON.stringify(productionPackage,null,2));
+    const lockedPackages={'':productionPackage};
+    const skipDirs=new Set(['node_modules','.git','.github','test','tests','__tests__','examples','example','demo','demos','coverage','benchmark','benchmarks']);
+    for(const entry of p.packages){
+      const packageSource=path.join(p.root,entry.path),packageTarget=path.join(app,entry.path);
+      copyTree(packageSource,packageTarget,(source,stat)=> source===packageSource || (stat.isDirectory()? !skipDirs.has(path.basename(source)) : !/\.(test|spec)\.[cm]?js$/.test(path.basename(source))));
+      lockedPackages[entry.path]=p.lock.packages[entry.path];
+    }
+    fs.writeFileSync(path.join(app,'package-lock.json'),JSON.stringify({name:p.pkg.name,version:p.pkg.version,lockfileVersion:3,requires:true,packages:lockedPackages},null,2));
+    fs.copyFileSync(path.join(p.root,'PORTABLE.md'),path.join(output,'PORTABLE.md'));
+    fs.copyFileSync(path.join(p.root,'README-student.md'),path.join(output,'README.md'));
+    fs.writeFileSync(path.join(output,'THIRD_PARTY_NOTICES.txt'),'Electron '+p.electronVersion+' — see LICENSE and LICENSES.chromium.html\n\n'+p.packages.map(entry=>`${entry.name}@${entry.version}\nLicense: ${typeof entry.license==='string'?entry.license:JSON.stringify(entry.license)}\nPackage: resources/app/${entry.path}\n`).join('\n'));
+    // The runtime discovers resources/app itself. No Node/npm/Electron resolver or external app path is involved.
+    fs.writeFileSync(path.join(output,'Launch.cmd'),'@echo off\r\nsetlocal\r\nset ELECTRON_RUN_AS_NODE=\r\nset NODE_PATH=\r\nset NODE_OPTIONS=\r\nstart "" "%~dp0InterviewAssistant.exe" %*\r\n','ascii');
+    const manifest={schemaVersion:1,appVersion:p.pkg.version,electronVersion:p.electronVersion,platform:'win32',arch:'x64',createdAt:new Date().toISOString(),sourceLockSHA256:p.lockHash,appPath:'resources/app',executable:'InterviewAssistant.exe',launcher:'Launch.cmd',sourceFiles:p.sourceFiles,rootDependencies:p.rootEdges,dependencies:p.packages,files:files(output)};
+    fs.writeFileSync(path.join(output,'portable-manifest.json'),JSON.stringify(manifest,null,2));
+    const result=require('./portable-check.cjs').verifyPortable(output);
+    if(zip){
+      const zipPath=output+'.zip';
+      if(fs.existsSync(zipPath))throw new Error('ZIP already exists');
+      // Windows ships bsdtar; argument arrays avoid shell quoting and optional PowerShell module dependencies.
+      const compressed=spawnSync(path.join(process.env.SystemRoot || 'C:\\Windows','System32','tar.exe'),['-a','-c','-f',zipPath,'-C',path.dirname(output),path.basename(output)],{encoding:'utf8',windowsHide:true});
+      if(compressed.status!==0)throw new Error('ZIP creation failed: '+compressed.stderr);
+      result.zipPath=zipPath;result.zipSHA256=hash(zipPath);
+    }
+    return {...result,output};
+  }catch(error){fs.writeFileSync(path.join(output,'BUILD_FAILED.txt'),'Build incomplete. Do not distribute.\n'+error.message);throw error;}
+}
+if(require.main===module){try{if(process.argv.includes('--build'))console.log(JSON.stringify(build({zip:process.argv.includes('--zip')}),null,2));else{const p=plan();console.log(JSON.stringify({mode:'plan-only',electron:p.electronVersion,sourceFiles:p.sourceFiles,dependencies:p.packages,rootDependencies:p.rootEdges},null,2));}}catch(error){console.error(error.message);process.exitCode=1;}}
+module.exports={plan,build,SOURCE_FILES};
