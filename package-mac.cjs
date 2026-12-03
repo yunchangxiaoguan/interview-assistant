@@ -20,7 +20,7 @@ const binary = path.join(contents, 'MacOS', 'InterviewAssistant');
 // ditto preserves framework links, executable modes and the macOS bundle structure.
 run('/usr/bin/ditto', path.join(p.runtime, 'Electron.app'), bundle);
 fs.renameSync(path.join(contents, 'MacOS', 'Electron'), binary);
-run('/usr/bin/lipo', '-verify_arch', process.arch === 'arm64' ? 'arm64' : 'x86_64', binary);
+run('/usr/bin/lipo', binary, '-verify_arch', process.arch === 'arm64' ? 'arm64' : 'x86_64');
 for (const [key, value] of Object.entries({
   CFBundleIdentifier: 'io.github.yunchangxiaoguan.interviewassistant',
   CFBundleName: 'InterviewAssistant',
