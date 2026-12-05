@@ -212,16 +212,16 @@ function noTranscription(reason){
 }
 const encoders=new Map();
 function closeEncoders(){for(const encoder of encoders.values())encoder.close();encoders.clear();}
-let usePCM=false;
+let usePCM=false, savedASRModel;
 const audio=new CaptureSession({beforeCapture:async identity=>{
  if(review){
   review.cloud=false;review.lastState='preparing';review.down=new Set();review.firstSequence=new Map();
   if($('review-offline').checked){noTranscription('本段仅本地录音，未开启转写');return;}
  }
- $('asr-status').textContent='连接语音识别…';
+ $('asr-status').textContent=savedASRModel ? '正在连接语音识别 · '+savedASRModel.label : '正在连接语音识别…';
  closeEncoders();
  let format='pcm';
- if(!usePCM&&await supportsOggOpus()){
+ if(!usePCM && savedASRModel?.formats.includes('opus') && await supportsOggOpus()){
    if(audio.generation!==identity.generation||audio.state!=='preparing')throw Error('声音采集已取消');
    try{
      for(const source of identity.sources){
@@ -334,7 +334,7 @@ $('end-confirm').onclick=action(async()=>{
   }
  }
 });
-api.on('asr:status',s=>{if(manual||s.sessionId!==audio.sessionId||s.generation!==audio.generation)return;$('asr-status').textContent=(s.source==='mic'?'麦克风':'系统')+'识别：'+({ready:'已连接',connecting:'连接中',stopped:'已停止',error:'异常'}[s.state]||s.state);if(s.state==='error'&&['starting','running'].includes(phase)){if(review){review.down.add(s.source);reviewEvent('event',{text:(s.source==='mic'?'麦克风':'系统声音')+'转写中断，本地录音继续'});notice('转写中断，本地录音继续。可暂停并继续以重连转写。');return;}interruptedAudio=true;notice((s.message||'识别连接失败')+'。未听全的问题可重问，点「继续」重新连接，也可在本场改用打字。');audio.pause().catch(()=>{});}});
+api.on('asr:status',s=>{if(manual||s.sessionId!==audio.sessionId||s.generation!==audio.generation)return;$('asr-status').textContent=(s.source==='mic'?'麦克风':'系统')+'识别：'+({ready:'已连接',connecting:'连接中',stopped:'已停止',error:'异常'}[s.state]||s.state)+' · '+(s.model||savedASRModel?.label||'语音服务');if(s.state==='error'&&['starting','running'].includes(phase)){if(review){review.down.add(s.source);reviewEvent('event',{text:(s.source==='mic'?'麦克风':'系统声音')+'转写中断，本地录音继续'});notice('转写中断，本地录音继续。可暂停并继续以重连转写。');return;}interruptedAudio=true;notice((s.message||'识别连接失败')+'。未听全的问题可重问，点「继续」重新连接，也可在本场改用打字。');audio.pause().catch(()=>{});}});
 function voiceTiming(t){
  const end=Number.isFinite(t.sourceCaptureStartMs)&&t.sourceCaptureStartMs>=0&&Number.isFinite(t.providerEndMs)&&t.providerEndMs>=0?t.sourceCaptureStartMs+t.providerEndMs:null;
  return {end:end!==null&&end>=0&&end<=performance.now()?end:null};
@@ -717,8 +717,14 @@ $('review-delete').onclick=action(async()=>{
  if(!sessionId || profileId!==$('profile').value || !confirm('删除本场本地录音和逐字稿？此操作无法撤销，已导出的文件和问答历史会保留。'))return;
  await call('review:delete',{profileId,sessionId});await refreshHistory();
 });
-async function loadSettings(){const s=await call('settings:get');$('base-url').value=s.baseURL;$('model').value=s.model;$('asr-base-url').value=s.asrBaseURL;$('vision-base-url').value=s.visionBaseURL;$('vision-model').value=s.visionModel;$('key-status').textContent='密钥来源：'+s.keySource;$('asr-key-status').textContent=s.asrKeyConfigured?'已读取百炼配置；使用北京实时语音服务。':'尚未配置百炼密钥。';}
-$('settings-form').onsubmit=action(async e=>{e.preventDefault();await stopAudio();await cancelAnswer();await call('settings:save',{baseURL:$('base-url').value,model:$('model').value,apiKey:$('api-key').value,asrKey:$('asr-key').value,asrBaseURL:$('asr-base-url').value,visionBaseURL:$('vision-base-url').value,visionModel:$('vision-model').value,visionKey:$('vision-key').value});for(const id of ['api-key','asr-key','vision-key'])$(id).value='';await loadSettings();notice('服务设置已保存，密钥未写入明文文件。');});
+async function loadSettings(){
+ const s=await call('settings:get');
+ const select=$('asr-model');
+ select.replaceChildren(...s.asrModels.map(model=>new Option(model.label,model.id)));
+ select.value=s.asrModel;
+ savedASRModel=s.asrModels.find(model=>model.id===s.asrModel);
+ $('base-url').value=s.baseURL;$('model').value=s.model;$('asr-base-url').value=s.asrBaseURL;$('vision-base-url').value=s.visionBaseURL;$('vision-model').value=s.visionModel;$('key-status').textContent='密钥来源：'+s.keySource;$('asr-key-status').textContent=s.asrKeyConfigured?'已读取百炼配置；使用北京实时语音服务。':'尚未配置百炼密钥。';}
+$('settings-form').onsubmit=action(async e=>{e.preventDefault();await stopAudio();await cancelAnswer();await call('settings:save',{baseURL:$('base-url').value,model:$('model').value,apiKey:$('api-key').value,asrKey:$('asr-key').value,asrModel:$('asr-model').value,asrBaseURL:$('asr-base-url').value,visionBaseURL:$('vision-base-url').value,visionModel:$('vision-model').value,visionKey:$('vision-key').value});for(const id of ['api-key','asr-key','vision-key'])$(id).value='';await loadSettings();notice('服务设置已保存，密钥未写入明文文件。');});
 window.addEventListener('beforeunload',()=>audio.end());
 for(const b of document.querySelectorAll('.tray-button'))b.onclick=action(async()=>{
  if(phase==='running'){

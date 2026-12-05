@@ -203,11 +203,11 @@ async function boot() {
     stopASR();
     if(!v || typeof v.sessionId!=='string' || !Number.isInteger(v.generation) || !Array.isArray(v.sources) || !v.sources.length || v.sources.some(s=>!['system','mic'].includes(s)))throw new Error('采集会话无效');
     const {createASR,resolveASRURL}=require('./asr.cjs');
-    const asrConfig=settings.secrets(),apiKey=asrConfig.asrKey;if(!apiKey)throw new Error('未找到百炼语音识别密钥');
+    const asrConfig=settings.secrets(),apiKey=asrConfig.asrKey;if(!apiKey)throw new Error('请在「服务设置 → 语音识别」中配置百炼密钥');
     const epoch=asrEpoch;
     try {
       await Promise.all([...new Set(v.sources)].map(async source=>{
-        const asr=createASR({apiKey,url:resolveASRURL(asrConfig.asrBaseURL),model:'paraformer-realtime-v2',format:v.format||'pcm',
+        const asr=createASR({apiKey,url:resolveASRURL(asrConfig.asrBaseURL),model:asrConfig.asrModel,format:v.format||'pcm',
           onTranscript:t=>{if(epoch===asrEpoch)send('asr:transcript',t);},onStatus:s=>{if(epoch===asrEpoch)send('asr:status',{source,...s});}});
         recognizers.set(source,asr);
         await asr.start({sessionId:v.sessionId,generation:v.generation,source});
