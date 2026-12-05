@@ -4,7 +4,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { spawnSync } = require('node:child_process');
 
-const SOURCE_FILES = Object.freeze(['tray.png','main.cjs','preload.cjs','desktop.cjs','capture-main.cjs','capture-session.js','opus-transport.js','asr.cjs','knowledge.cjs','common-bank.cjs','common-bank.json','preparation.js','backup.cjs','document-import.cjs','settings.cjs','providers.cjs','questions.js','index.html','ui.js','styles.css','region.html','region.js','portable-check.cjs']);
+const SOURCE_FILES = Object.freeze(['tray.png','main.cjs','preload.cjs','desktop.cjs','capture-main.cjs','capture-session.js','opus-transport.js','asr.cjs','knowledge.cjs','common-bank.cjs','common-bank.json','preparation.js','backup.cjs','document-import.cjs','settings.cjs','providers.cjs','questions.js','index.html','ui.js','styles.css','region.html','region.js','portable-check.cjs','review.cjs','review-page.html']);
 const json = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 const slash = value => value.split(path.sep).join('/');
 const hash = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');

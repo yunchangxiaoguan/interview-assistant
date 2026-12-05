@@ -160,6 +160,29 @@ async function boot() {
   handle('qa:import',v=>{stopAnswer();return store.commitQAImport(v);});
   handle('knowledge:search',v=>store.search(v.profileId,v.question,{conditions:v.conditions||{}}));
   handle('common:list',()=>commonQuestions);
+  handle('review:begin',v=>{
+    if (process.platform !== 'win32' || v?.consent !== true) throw Error('请先确认本场知情录制');
+    store.reviews.begin(v); return true;
+  });
+  ipcMain.on('review:event',(event,v)=>{
+    if (!trusted(event)) return;
+    try { store.reviews.accept(v); }
+    catch (e) {
+      try { store.reviews.interrupt(); } catch {}
+      send('review:error',{sessionId:v?.sessionId,message:'本场录制写入失败：'+e.message});
+    }
+  });
+  handle('review:finish',v=>{store.reviews.finish(v.sessionId,v.ms);return true;});
+  handle('review:list',owner=>store.reviews.list(owner));
+  handle('review:delete',v=>{store.reviews.remove(v.profileId,v.sessionId);return true;});
+  handle('review:export',async({profileId,sessionId})=>{
+    if (!store.reviews.list(profileId).some(s=>s.id===sessionId)) throw Error('未找到当前人物的录制场次');
+    const chosen=await dialog.showSaveDialog(win,{title:'导出本场复盘包',defaultPath:'面试复盘-'+sessionId.slice(0,8)+'.zip',filters:[{name:'复盘包',extensions:['zip']}]});
+    if(chosen.canceled)return null;
+    await store.reviews.export(profileId,sessionId,chosen.filePath,store.listHistory(profileId));
+    return {file:chosen.filePath};
+  });
+  win.webContents.on('render-process-gone',()=>store?.reviews.interrupt());
   handle('history:list',v=>store.listHistory(v));
   handle('history:delete',v=>store.deleteHistory(v.profileId,v.id));
   handle('settings:get',()=>settings.get());
@@ -180,11 +203,11 @@ async function boot() {
     stopASR();
     if(!v || typeof v.sessionId!=='string' || !Number.isInteger(v.generation) || !Array.isArray(v.sources) || !v.sources.length || v.sources.some(s=>!['system','mic'].includes(s)))throw new Error('采集会话无效');
     const {createASR,resolveASRURL}=require('./asr.cjs');
-    const asrConfig=settings.secrets(),apiKey=asrConfig.asrKey;if(!apiKey)throw new Error('未找到百炼语音识别密钥');
+    const asrConfig=settings.secrets(),apiKey=asrConfig.asrKey;if(!apiKey)throw new Error('请在「服务设置 → 语音识别」中配置百炼密钥');
     const epoch=asrEpoch;
     try {
       await Promise.all([...new Set(v.sources)].map(async source=>{
-        const asr=createASR({apiKey,url:resolveASRURL(asrConfig.asrBaseURL),model:'paraformer-realtime-v2',format:v.format||'pcm',
+        const asr=createASR({apiKey,url:resolveASRURL(asrConfig.asrBaseURL),model:asrConfig.asrModel,format:v.format||'pcm',
           onTranscript:t=>{if(epoch===asrEpoch)send('asr:transcript',t);},onStatus:s=>{if(epoch===asrEpoch)send('asr:status',{source,...s});}});
         recognizers.set(source,asr);
         await asr.start({sessionId:v.sessionId,generation:v.generation,source});
