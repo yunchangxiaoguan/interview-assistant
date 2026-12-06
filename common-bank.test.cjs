@@ -262,6 +262,42 @@ test('ordinary technical references distinguish cache layers and framework respo
     assert.ok(result.items.some(item=>item.sourceId==='common:'+expected),question);
   }
 });
+test('tool authorization, key cutover and acceptance criteria retrieve supporting passages within their scope',()=>{
+  for (const [question, id] of [
+    ['给每个租户发一样的工具白名单，能防住拿别家的订单号去查吗？', 228],
+    ['两个租户都能用同一个查单工具，租户 ID 能让模型放进参数里吗？', 228],
+    ['模型服务的访问密钥要轮换，怎么做到平滑换钥和紧急撤销？', 366],
+    ['模型服务的 API Key 只允许一把生效，该怎样换钥？', 366],
+    ['验收线为什么定九成？能不能说凡是大模型应用都应该做到九成？', 261],
+    ['业务验收必须用同一条百分之九十的成功率红线吗？', 261],
+    ['如果把大模型应用的验收线调到 95%，要用什么依据来定？', 261]
+  ]) {
+    const pick = chooseAnswer(question, empty);
+    assert.equal(pick.decision, 'retrieve', question);
+    assert.ok(pick.items.some(item => item.sourceId === 'common:' + id), question);
+  }
+  for (const question of [
+    '工具白名单的 JSON 配置文件怎么排序？',
+    'TLS 证书的私钥轮换后怎么验证证书链？',
+    '员工考勤达标线为什么定九成？',
+    '评测准确率 80%，为什么没过 90% 的验收线？'
+  ]) assert.deepEqual(chooseAnswer(question, empty).items, [], question);
+});
+test('a real deployment question requires personal evidence and keeps an owner’s confirmed answer', t => {
+  const db = openStore(':memory:');
+  t.after(() => db.close());
+  const owner = db.saveProfile({name:'有原答'}).id;
+  const other = db.saveProfile({name:'只有通用笔记'}).id;
+  const q = '你们线上模型服务实际用什么密钥轮换方案？';
+  db.saveDocument({profileId:other,title:'通用学习笔记',text:'模型服务可以分批轮换密钥。'});
+  const ask = id => chooseAnswer(q, db.search(id, q, {spoken:true}));
+  const saved = db.saveQA({profileId:owner, question:q, answer:'我们目前按维护窗口更换凭证。'});
+  assert.equal(ask(owner).answer, saved.answer);
+  assert.deepEqual(ask(owner).items.map(i=>i.sourceId), [saved.id]);
+  const missing = ask(other);
+  assert.equal(missing.route, '个人资料待补');
+  assert.deepEqual(missing.items, []);
+});
 test('new offline definitions require the complete technical intent and no extra constraints',()=>{
   for(const [question,id] of [
     ['Agent Harness 都负责哪些事？',234],

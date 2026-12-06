@@ -66,7 +66,28 @@ test('completed SSE answer flags an outright source contradiction without rewrit
   {chunks:['请参见[3]。'],items:[card],bad:true},
   {chunks:['根据[1]可知未测准确率。'],items:[card],bad:false},
   {chunks:['第二个元素是数组中的 arr[1]，示例为 `材料[1]`。'],items:[],bad:false},
+  {chunks:['先检查文字层，再决定是否做 OCR [','2]。'],items:[card],bad:true},
+  {chunks:['先检查文字层[2]，再决定是否做 OCR。'],items:[publicItem],bad:true},
+  {chunks:['请逐页判断[2]','[1]。'],items:[publicItem],bad:true},
+  {chunks:['请逐页判断[1][2]。'],items:[publicItem],bad:true},
+  {chunks:['请逐页判断[1][2]。'],items:[publicItem,card],bad:false},
+  {chunks:['请点[2][1]。\n\n[1]: https://example.com'],items:[],bad:false},
+  {chunks:['先检查文字层。','（[2]）'],items:[],bad:true},
+  {chunks:['先检查文字层。来源：','[2]。'],items:[card],bad:true},
+  {chunks:['先检查文字层[1]。本人的项目准确率待补充。'],items:[publicItem],bad:false},
+  {chunks:['本轮没有可引用的材料。'],items:[card],bad:true},
+  {chunks:['输入数组为 [2]，返回 [2]。读取 arr[2]。'],items:[],bad:false},
+  {chunks:['可以调用 print([2])，也可以传入单元素列表，如 [2]。'],items:[],bad:false},
+  {chunks:['参见[2](https://example.com)，也可点[详情][2]。\n\n[2]: https://example.com'],items:[],bad:false},
+  {chunks:['面试官说：“根据材料[2]。目前没有任何参考材料。”我会先向他核对。'],items:[card],bad:false},
+  {chunks:['面试官说：根据资料[2]，这张图要做 OCR。'],items:[card],bad:false},
+  {chunks:['方括号引用的写法是 [2]。例如：`来源：[2]`。'],items:[],bad:false},
+  {chunks:['引用语法示例：根据资料[2]，此处的数字表示编号。'],items:[],bad:false},
+  {chunks:['原话如下。\n> 参见[2]。目前没有任何参考材料。\n先检查文字层。'],items:[card],bad:false},
+  {chunks:['示例文字：\n```text\n目前没有任何参考材料。\n```'],items:[card],bad:false},
+  {chunks:['他说“根据材料[2]”。我建议先检查文字层[3]。'],items:[card],bad:true},
  ];
+ const mismatches=[];
  for(const c of cases){
    const packets=c.chunks.map(content=>'data: '+JSON.stringify({choices:[{delta:{content}}]})+'\n\n');
    const chunks=[];
@@ -75,6 +96,7 @@ test('completed SSE answer flags an outright source contradiction without rewrit
        for(const p of [...packets,'data: [DONE]\n'])writer.enqueue(Buffer.from(p));writer.close();
      }}))});
    assert.equal(text,c.chunks.join(''));assert.deepEqual(chunks,c.chunks);
-   assert.equal(hasSourceContradiction(text,c.items),c.bad,text);
+   if(hasSourceContradiction(text,c.items)!==c.bad)mismatches.push({text,expectedConflict:c.bad});
  }
+ assert.deepEqual(mismatches,[]);
 });

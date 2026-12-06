@@ -45,9 +45,9 @@ function searchTerms(text) {
 // These strict lookup entries are standalone technical explanations. They can
 // support generation as evidence, but their registered wording is still the
 // only way to quote them directly. Numerical exercises stay out of the index.
-const standaloneReferences = new Set([342,343,344,345,346,347,348]);
+const standaloneReferences = new Set([261,342,343,344,345,346,347,348]);
 const indexed = [], documentFrequency = new Map();
-const preciseTopics=['事务锁','隔离级别','主从切换','主从复制','淘汰策略','过期策略','落库实现','达标线'];
+const preciseTopics=['事务锁','隔离级别','主从切换','主从复制','淘汰策略','过期策略','落库实现','达标线','轮换周期','证书链','留存率'];
 const technicalAliases = [
   [/mysql|postgresql|主库|主数据/giu,'数据库'], [/redis\s*(?:对应)?(?:的)?键/giu,'redis缓存键'],
   [/删(?:除)?(?:对应的)?(?:缓存)?键|删缓存|删除缓存|清缓存/gu,'失效缓存'],
@@ -129,7 +129,10 @@ const subjectTerms = {
   57:'恢复 重跑 重放 重试 副作用 重复执行 幂等 外部调用成功 宕机 网络中断 已执行 发过',
   61:'检索质量 生成质量 分阶段评估 召回效果 回答忠实 准确性',
   63:'黄金块 相关片段 命中一个 全部相关证据 命中率 召回率',
-  70:'延迟慢 首token 首字 首句 响应慢 分段计时'
+  70:'延迟慢 首token 首字 首句 响应慢 分段计时',
+  228:'查单工具 工具白名单 订单归属 租户 ID 登录用户 请求身份 账号身份由服务端绑定 模型传参',
+  261:'大模型应用评测 成功率门槛 验收线如何确定 成功率红线 业务验收 同一标准 一刀切 达到九成才能交付 九成是否通用 业务容错 基线 验收约定',
+  366:'模型服务 访问密钥 API Key 不停服换钥 更换访问凭证 不停机 到期换新 无感轮替 只允许一把密钥 多实例切换 新旧凭证并行 旧密钥泄漏 紧急撤销'
 };
 
 // These passages sit next to easy-to-confuse topics. Require the purpose of
@@ -152,6 +155,12 @@ const retrievalTopics = {
   57:[/重试|恢复|重放|重跑|宕机|崩溃|中断|断了|重复执行/u, /幂等|防重|重复|副作用|已经.{0,12}(?:执行|发过|成功|扣款)|是否.{0,10}(?:成功|执行)|再(?:扣|发|执行)|结果未知/u],
   61:[/召回|检索/u, /生成|回答/u, /评估|评测|评价|质量|效果|分开/u],
   70:[/流式|首句|首字|首token|首块|第一句话/u, /延迟|耗时|计时|慢|等待|排查/u],
+  228:[/工具|查单|查订单|订单查询/u,/归属|身份|用户id|租户id|越权|跨租户|隔离|别家|另一家|他人|别人的|其他(?:公司|租户)|授权/u],
+  229:[/工具|白名单/u,/归属|身份|越权|跨租户|隔离|别家|另一家|他人|别人的|其他(?:公司|租户)|对象/u],
+  261:[/评测|评估|模型应用|成功率|准确率/u,/达标线|验收线|门槛|阈值|合格线|验收标准|才能交付|(?:成功率|准确率|验收)红线/u,
+    /依据|(?:为什么|为何|为啥|怎么|如何|谁).{0,4}(?:定|设|选)|通用|都应该|都适用|统一|一刀切|同一(?:条|套|标准)/u],
+  294:[/资源|集群|配额|限流|限频|吞吐|并发|队列|拖垮|占满|抢占|挤占|词元|速率|过载/u],
+  366:[/apikey|密钥|换钥|访问凭证/u,/轮换|轮替|换钥|换新|更换|停用|作废|切换|撤销|泄[漏露]|不停[服机]|一把.{0,4}密钥/u],
   238:[/rag|知识库/u,/流程|完整|从.{0,12}(?:文档|知识库|入库)|哪些步骤/u],
   280:[/微调|prompt|rag/u],
   336:[/语气|口吻|风格|员工.{0,12}客户/u],
@@ -354,6 +363,14 @@ function commonCitation(sourceId, sourceRevision) {
     location: {field:'answer'}, text:entry.answer};
 }
 function chooseAnswer(question, result, {conditions = {}, previous = []} = {}) {
+  // An unscoped search can return general study notes for a question about
+  // the candidate's real deployment. Only a confirmed answer or project can
+  // establish what that team actually used.
+  if (!result.personalIntent && !result.resolvedProject && !result.needsProjectClarification &&
+      result.decision !== 'direct' && /(?:你们|我们)(?:的)?(?:线上|生产环境)[^，,。？！?]{0,32}实际(?:用|采用|选|定|部署)(?:了|的|的是)?(?:哪|什么|多少|几)/u.test(question) &&
+      !/如果|假设/u.test(question)) {
+    result = {...result, personalIntent:'project', items:[]};
+  }
   const common = findCommonAnswer(question);
   const contextual = Object.values(conditions).some(Boolean) || result.resolvedProject || result.personalIntent ||
     result.needsProjectClarification || previous.some(turn => turn.role === 'user' &&

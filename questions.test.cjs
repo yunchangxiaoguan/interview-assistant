@@ -295,6 +295,90 @@ test('adjacent independently phrased finals keep their own turn and final segmen
   assert.equal(q.flush(2000), null);
 });
 
+test('a confirmed skip replaces the pending prompt with only the next topic', async () => {
+  const { QuestionCollector, isQuestion } = await modulePromise;
+  const next = '如果缓存不能扩容，你会怎么降低回源量？';
+  for (const [text, expected] of [
+    ['这题先跳过，下一题，' + next, next],
+    ['这题先跳过。', null],
+    ['这题先跳过，我刚才说的是“先举例，下一题，怎么做缓存？”', null],
+  ]) {
+    const q = new QuestionCollector({ now: () => 0 });
+    q.accept(segment('old', '解释一下索引下推。'), 0);
+    q.accept(segment('skip', text, { isFinal: false }), 280);
+    assert.equal(q.flush(1000), null);
+    q.accept(segment('skip', text, { revision: 2 }), 1100);
+    assert.equal(isQuestion(text), !!expected, text);
+    assert.equal(q.flush(1800), expected, text);
+    if (expected) {
+      assert.equal(q.lastTurn.resetTopic, true);
+      assert.deepEqual(q.lastTurn.segments.map(s => s.rawText), [text]);
+    }
+    assert.equal(q.pending.size, 0);
+    assert.equal(q.flush(2500), null);
+  }
+});
+
+test('skipping the most recent of two pending questions keeps the earlier independent one', async () => {
+  const { QuestionCollector } = await modulePromise;
+  const q = new QuestionCollector({ now: () => 0 });
+  q.accept(segment('first', '讲讲你最近的项目。'), 0);
+  q.accept(segment('second', '解释一下索引下推。'), 280);
+  q.accept(segment('skip', '这题先跳过，下一题，讲讲模型量化。'), 560);
+  assert.equal(q.flush(1210), '讲讲你最近的项目。');
+  assert.equal(q.flush(1210), '讲讲模型量化。');
+  assert.equal(q.flush(2000), null);
+});
+
+test('example disclaimers and finished sound checks yield only the live prompt', async () => {
+  const { QuestionCollector, isQuestion } = await modulePromise;
+  const ask = '如果不能改模型，你会怎么提高召回率？';
+  for (const [fragments, expected] of [
+    [['为什么不用缓存？我只是举例。真正想问的是，' + ask], ask],
+    [['刚才那句“为什么不用缓存？”只是举例。', ask], ask],
+    [['为什么不用缓存？我只是举例。'], null],
+    [['为什么不用缓存？', '我只是举例。', ask], ask],
+    [['我只是举例，比如你会怎么做限流？'], null],
+    [['我只是举例，比如你会怎么做限流？下一题，讲讲你的项目。'], '讲讲你的项目。'],
+    [['上次面试官问我为什么不用缓存？你会怎么评估召回？'], '上次面试官问我为什么不用缓存？你会怎么评估召回？'],
+    [['上次面试官问我：“为什么不用缓存？”我现在想问，你会怎么评估召回？'], '上次面试官问我：“为什么不用缓存？”我现在想问，你会怎么评估召回？'],
+    [['麦克风听得清吗？好，那你讲讲最近的项目。'], '那你讲讲最近的项目。'],
+    [['声音没问题了，' + ask], ask],
+    [['好，试音结束了，先讲讲你最近的项目。'], '先讲讲你最近的项目。'],
+    [['麦克风听得清吗？声音没问题了。'], null],
+    [['面试官说：“我只是举例。”你怎么理解这句话？'], '面试官说：“我只是举例。”你怎么理解这句话？'],
+    [['声音没问题了以后，怎么验证回声消除效果？'], '声音没问题了以后，怎么验证回声消除效果？'],
+    [['这题先跳过缓存层，你会怎么查数据库？'], '这题先跳过缓存层，你会怎么查数据库？'],
+  ]) {
+    const q = new QuestionCollector({ now: () => 0 });
+    fragments.forEach((text, i) => q.accept(segment(String(i), text), i * 280));
+    assert.equal(isQuestion(fragments.at(-1)), !!expected, fragments.join(' / '));
+    assert.equal(q.flush(1500), expected, fragments.join(' / '));
+    if (expected) assert.equal(q.lastTurn.segments.at(-1).rawText, fragments.at(-1));
+    assert.equal(q.pending.size, 0);
+    assert.equal(q.flush(2500), null);
+  }
+});
+
+test('a trailing spoken condition waits across a sentence break and binds the next question', async () => {
+  const { QuestionCollector } = await modulePromise;
+  const q = new QuestionCollector({ now: () => 0 });
+  const first = '先说说限流怎么做。假设只有一台服务器。';
+  const next = '你会把限流放在哪一层？';
+  q.accept(segment('first', first), 0);
+  assert.equal(q.waitMs(1100), null);
+  assert.equal(q.flush(1100), null);
+  q.accept(segment('next', next), 1500);
+  assert.equal(q.flush(2150), first + ' ' + next);
+  assert.equal(q.pending.size, 0);
+  q.accept(segment('complete', '如果只有一台服务器怎么做限流？'), 3000);
+  assert.equal(q.flush(3650), '如果只有一台服务器怎么做限流？');
+  q.accept(segment('complete2', '如果服务器只能用一台你会怎么做限流'), 4000);
+  q.accept(segment('independent', '讲讲你最近的项目。'), 4280);
+  assert.equal(q.flush(5100), '如果服务器只能用一台你会怎么做限流');
+  assert.equal(q.flush(5100), '讲讲你最近的项目。');
+});
+
 test('adjacent compound instructions and pending questions with conditions stay in one turn', async () => {
   const { QuestionCollector } = await modulePromise;
   const q = new QuestionCollector({now: () => 0});

@@ -73,23 +73,40 @@ function sourceType(item) {
   return '其他材料';
 }
 
-// Only flag an explicit inventory claim. Absence of a particular fact (or
-// usable proof for that fact) is compatible with having attached materials.
+// Check the current turn's inventory. A valid number says nothing about
+// whether its material supports the claim.
 function hasSourceContradiction(answer,items=[]) {
   const attached=items.slice(0,5);
-  const prose=answer.replace(/```[\s\S]*?```|`[^`\n]*`/gu,' ');
-  const sourceNumbers=prose.matchAll(/(?:根据|参见|参考|材料|资料|来源|文献)\s*\[(\d{1,3})\]/gu);
-  for(const [,number] of sourceNumbers)if(Number(number)<1||Number(number)>attached.length)return true;
+  const prose=answer
+    .replace(/```[\s\S]*?(?:```|$)|`[^`\n]*`/gu,'…')
+    .replace(/^ {0,3}>[^\n]*/gmu,'…')
+    .replace(/“[^“”]*”|「[^「」]*」|‘[^‘’]*’|"[^"\n]*"/gu,'…')
+    .replace(/(?:(?:面试官|候选人|对方|他|她)(?:说|写道|问道?|原话)|(?:语法|引用格式)示例)[：:][^。！？；\n]*/gu,'…');
+  const linkLabels=new Set(Array.from(prose.matchAll(/^ {0,3}\[(\d+)\]:[ \t]*\S/gmu),m=>m[1]));
+  for(const match of prose.matchAll(/(?:\[\d+\])+/gu)){
+    const numbers=match[0].match(/\d+/gu);
+    if(numbers.every(n=>Number(n)>=1&&Number(n)<=attached.length))continue;
+    const before=prose.slice(Math.max(0,match.index-80),match.index);
+    const after=prose.slice(match.index+match[0].length);
+    if((numbers.length<=2&&linkLabels.has(numbers.at(-1)))||/^(?:\(|\[)/u.test(after)||before.endsWith('\\'))continue;
+    // A single-number array or a notation example can also end a Chinese sentence.
+    if(/(?:数组|列表|向量|索引|下标|维度|输入|输出|返回值?|结果|示例|如|写法|格式|语法|字面量|\breturn)(?:为|是|写作|写成)?[：:\s]*$/u.test(before))continue;
+    const named=/(?:根据|参见|参考|引用|材料|资料|来源|文献)[：:\s]*$/u.test(before);
+    const parenthesized=/(?:^|[\p{Script=Han}。！？])[ \t]*[（(][ \t]*$/u.test(before)&&/^[ \t]*[）)]/u.test(after);
+    const trailing=/(?:[\p{Script=Han}。！？）]|[a-zA-Z0-9][ \t]+)[ \t]*$/u.test(before)
+      &&/^[ \t]*(?:[，。、；：！？,.!?:;）)\r\n]|$)/u.test(after);
+    if(named||parenthesized||trailing)return true;
+  }
   if(!attached.length)return false;
   const publicSource=attached.some(item=>sourceType(item)==='公共题库');
   const projectSource=attached.some(item=>item.conditions?.project||/^已确认项目卡/u.test(item.title));
   const personalSource=projectSource||attached.some(item=>item.kind==='document'&&/简历|个人摘要|自我介绍口述稿/u.test(item.title));
-  const absence=/^(?:这里|目前|当前|本次(?:回答)?|本题)?\s*(?:并)?(?:没有|未提供|未附上|未附带|无)\s*(?:任何)?(?:可供引用的|可引用的|可用的|匹配的)?\s*(.*?)\s*$/u;
-  for(const sentence of answer.split(/[。！？；;\n]/u)){
+  const absence=/^(?:这里|目前|当前|本次(?:回答)?|本轮|本题)?\s*(?:并)?(?:没有|未提供|未附上|未附带|无)\s*(?:任何)?(?:可供引用的|可引用的|可用的|匹配的)?\s*(.*?)\s*$/u;
+  for(const sentence of prose.split(/[。！？；;\n]/u)){
     const firstClause=sentence.trim().split(/[，,]/u,1)[0];
     const what=absence.exec(firstClause)?.[1];
     if(!what)continue;
-    if(/^(?:参考材料|参考资料|引用材料|引用来源|参考来源|来源|资料来源)$/u.test(what))return true;
+    if(/^(?:材料|资料|参考材料|参考资料|引用材料|引用来源|参考来源|来源|资料来源)$/u.test(what))return true;
     if(/^(?:公共|通用)?题库(?:资料|材料|来源)$/u.test(what)&&publicSource)return true;
     if(/^个人(?:资料|材料|来源)$/u.test(what)&&personalSource)return true;
     if(/^个人项目(?:材料|资料|来源)$/u.test(what)&&projectSource)return true;
