@@ -101,7 +101,10 @@ const experienceTopics = [
 ];
 const ownImplementation = /(?:你|您|本人)(?:在[^，,。？！?]{1,24}?)?(?:自己|个人|手里|这边|具体|主要|实际|亲自|当时|独立|参与|来|所|都)*(?:编写|开发|实现|维护|写|做)(?:了|的|是|过|哪|什么|多少|怎样|怎么|如何)/u;
 const measuredResult = /^(?:那么?[，,\s]*)?(?:你们)?(?:当时|实际|实测|最终|线上|上线后|项目)?的?(?:准确率|召回率|命中率|吞吐量|并发数|付费(?:用户)?数|QPS|响应(?:时间|耗时)).{0,15}(?:多少|多高|多大|几成|翻了几倍|提高了几)/iu;
-const isProjectFollowup = value => projectFollowup.test(value)||ownImplementation.test(value)||measuredResult.test(value);
+const pastImplementation = /(?:你|您)(?:亲自|自己|当时)?(?:部署|搭建|接入|上线|实现|维护)过的|你们(?:当时|最终|上线时)(?:实际)?(?:用|选|接入|部署)(?:的|了)|你们的[^，。？！?,]{1,32}(?:怎么|如何)(?:接入?|部署|搭建|实现|部署上线)的/u;
+const deploymentMeasurement = /^(?:那么?[，,\s]*)?(?:你们|简历[上里中]|项目(?:里|中|的)?(?=当时|实际|实测|上线后|峰值|显存|并发)|线上|实测|上线后)(?=[^？?。]{0,40}(?:显存|并发|准确率|召回率|命中率|吞吐量|QPS))[^？?。]{0,60}(?:多少|多高|多大|几个|几路|几\s*(?:g|张))/iu;
+const isProjectFollowup = value => projectFollowup.test(value)||ownImplementation.test(value)||measuredResult.test(value)||
+  pastImplementation.test(value)||(deploymentMeasurement.test(value)&&!/如果|假设|估算|估计需要|一般需要/u.test(value));
 const ordinalPattern = /第\s*([0-9一二两三四五六七八九十百]+)\s*(?:个|项|段)?\s*项目|项目\s*([0-9一二两三四五六七八九十百]+)(?=\s*[：:、.．)）])/gu;
 function ordinalNumber(part) {
   if (/^\d+$/.test(part)) return Number(part);

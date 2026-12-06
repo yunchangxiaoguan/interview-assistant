@@ -538,8 +538,9 @@ $('trial-alias-edit').onclick=action(async()=>{
 $('open-trial').onclick=action(openTrial);
 $('prep-trial').onclick=action(async()=>{showPage('knowledge');await refreshKnowledge();await openTrial();});
 function showCommon(){const term=$('common-filter').value.trim().toLowerCase(),list=$('common-results');list.replaceChildren();
+ if(commonEntries)$('common-bank').querySelector('summary').textContent='公共技术题库 · '+commonEntries.length+' 题';
  for(const entry of commonEntries||[]){if(![entry.question,entry.topic,...entry.aliases].join(' ').toLowerCase().includes(term))continue;
- const d=document.createElement('details'),s=document.createElement('summary'),p=document.createElement('p');s.textContent=entry.topic+' · '+entry.question;p.textContent=entry.answer+'（110 题高频重点版第 '+entry.id+' 题）';d.append(s,p);list.append(d);}
+ const d=document.createElement('details'),s=document.createElement('summary'),p=document.createElement('p');s.textContent=entry.topic+' · '+entry.question;p.textContent=entry.answer+'（'+entry.source+'）';d.append(s,p);list.append(d);}
  if(!list.children.length)list.textContent='没有找到匹配题目。';}
 $('common-bank').ontoggle=action(async()=>{if($('common-bank').open){commonEntries??=await call('common:list');showCommon();}});
 $('common-filter').oninput=showCommon;
