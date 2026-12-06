@@ -526,3 +526,62 @@ test('persistence survives reopen and profile deletion cascades', t => {
     assert.throws(() => store.search(p.id, 'persistquestion'), /人物不存在/);
   } finally { store.close(); }
 });
+test('employment facts match the requested field only; a missing personal claim cannot be answered from someone else’s profile',t=>{
+  const {store,a,b}=setup(t), {chooseAnswer}=require('./common-bank.cjs');
+  const questions=['您之前在哪家公司工作？','以前工作一个月实际到手多少？','能否接受外地出差？','你当时管了多少人？'];
+  const ask=(who,q)=>chooseAnswer(q,store.search(who,q));
+  const summary=store.saveDocument({profileId:b,title:'已确认个人摘要',text:'原单位：合成乙工坊。上一份工作税后到手收入：九千元。出差意愿：只接受短期出差。带队人数：三人。'});
+  for(const [n,q] of questions.entries()){
+    const missing=ask(a,q);assert.equal(missing.route,'个人资料待补',q);assert.deepEqual(missing.items,[]);
+    const matched=ask(b,q);assert.deepEqual(matched.items.map(i=>i.sourceId),[summary.id],q);
+    assert.equal(matched.items[0].text,summary.text.split('。')[n],q);
+  }
+  const single=store.saveDocument({profileId:a,title:'已确认个人摘要',text:'原单位：待核实。出差意愿：仅接受短期出差。'});
+  assert.equal(ask(a,questions[0]).route,'个人资料待补');
+  const compound=ask(a,'你之前在哪家公司工作，能否接受外地出差？');
+  assert.deepEqual(compound.items.map(i=>i.sourceId),[single.id]);
+  assert.equal(compound.items[0].text,'出差意愿：仅接受短期出差');
+  for(const q of ['一般应该怎样回答出差意愿的问题？','工资系统的税后收入字段要保留几位小数？','设计团队人数统计表的时候怎样避免重复计数？','你觉得 P95 应该控制在多少才合适？','你觉得模型 API 的 P95 应该降到多少才合适？']){
+    const result=ask(b,q);assert.equal(result.personalIntent,undefined,q);assert.ok(!result.items.some(i=>i.sourceId===summary.id));
+  }
+  for(const q of ['你们实测的首字延迟最后是几毫秒？','你们的 P95 是多少？','项目已经上线了吧，你本人把 P95 降到了多少毫秒？']){
+    const result=ask(a,q);assert.equal(result.route,'个人资料待补',q);assert.deepEqual(result.items,[]);
+  }
+});
+
+test('dismissing a project starts a new subject, preserves its question and restrictions, and never supplies the old project to a later follow-up',t=>{
+  const {store,a}=setup(t);
+  const card=store.saveDocument({profileId:a,title:'已确认项目卡 1：竹影清单｜单据助手',text:'本人在项目中核对样单，测试过十个样例。'});
+  const notes=store.saveDocument({profileId:a,title:'数据库索引学习笔记',text:'联合索引的最左前缀与字段顺序有关。'});
+  const old='请说说竹影清单。', target='只说 MySQL 8 的联合索引，不用 SQL 示例。';
+  const q='先不谈单据助手了。'+target;
+  const changed=store.search(a,q,{conditions:{project:'竹影清单',technologyVersion:'8'},previousQuestions:[old]});
+  assert.equal(changed.topicChanged,true);assert.equal(changed.topicQuestion,target);
+  assert.equal(changed.resolvedProject,undefined);
+  assert.ok(changed.items.some(i=>i.sourceId===notes.id));assert.ok(!changed.items.some(i=>i.sourceId===card.id));
+  const again=store.search(a,'那你实际负责什么？',{previousQuestions:[old,q]});
+  assert.equal(again.needsProjectClarification,true);assert.deepEqual(again.items,[]);
+  const coding=store.search(a,'样例为 [6,5,5,2]，每次请求算一个名次。第 K 大，K=2，怎样验证重复值？');
+  assert.ok(!coding.items.some(i=>i.sourceId===card.id));
+  assert.equal(store.search(a,'别讲时间复杂度，只给出这道排序题的空间复杂度。').topicChanged,undefined);
+  assert.equal(store.search(a,'竹影清单中不用数据库而改成文件保存会怎样？').resolvedProject,'竹影清单');
+});
+test('after a project switch, a version constraint never turns a shared question word into technical evidence',t=>{
+  const {store,a}=setup(t);
+  const hybrid=store.saveQA({profileId:a,question:'企业知识库为什么使用混合检索？',answer:'混合检索同时保留关键词匹配和语义匹配，最后合并排名。这是我的练习原答。'});
+  store.saveDocument({profileId:a,title:'已确认项目卡 1：仓储核对',text:'核对出入库流水。'});
+  store.saveDocument({profileId:a,title:'已确认项目卡 2：青梧核价',text:'维护币种映射。'});
+  const {chooseAnswer}=require('./common-bank.cjs');
+  const opts={conditions:{project:'青梧核价',technologyVersion:'MySQL 8.0'},previousQuestions:['介绍青梧核价。']};
+  const question='先不谈青梧核价，只说两点，数据库索引有什么用？';
+  const search=()=>store.search(a,question,opts);
+  let found=search();
+  assert.equal(found.topicQuestion,'只说两点，数据库索引有什么用？');
+  assert.deepEqual(found.items,[]);
+  assert.deepEqual(chooseAnswer(found.topicQuestion,found,{conditions:{technologyVersion:'MySQL 8.0'}}).items,[]);
+  const sql=store.saveQA({profileId:a,question:'数据库索引如何加快查询？',answer:'索引提供额外的访问路径。',conditions:{technologyVersion:'MySQL 8.0'}});
+  found=search();
+  assert.deepEqual(found.items.map(i=>i.sourceId),[sql.id]);
+  assert.ok(!store.search(a,'缓存为什么使用固定容量？',{conditions:{technologyVersion:'MySQL 8.0'}}).items.some(i=>i.sourceId===hybrid.id));
+  assert.ok(store.search(a,'混合检索怎样合并候选？',{conditions:{technologyVersion:'MySQL 8.0'}}).items.some(i=>i.sourceId===hybrid.id));
+});

@@ -1,12 +1,12 @@
 import { CaptureSession } from './capture-session.js';
 import { projectDraft, resumeDrafts, trialSuggestions } from './preparation.js';
 import { supportsOggOpus, createOggOpusEncoder } from './opus-transport.js';
-import { QuestionCollector, editSpeechTerm, resolveSpeechTerms, speechClarification } from './questions.js';
+import { QuestionCollector, isQuestion, resolveSpeechTerms, uncertainSpeechTerm } from './questions.js';
 const $=id=>document.getElementById(id), api=window.assistant;
 let profileId, requestId=null, awaiting=false, eventQueue=[], qaId=null, images=[], conversation=[];
 let answerText='', currentQuestion='', questionTimer, contextProject=null, contextRevision=null;
 let answerEpoch=0,imageRevision=0,currentView=null,selectedView=null;
-let meetingId, interruptedAudio=false;
+let meetingId, interruptedAudio=false, review=null, windowsReview=false;
 const answerViews=[];
 let phase='outside', manual=false, elapsed=0, runningSince=null, ticker, exitAfterEnd=false;
 function paintClock(){
@@ -33,6 +33,10 @@ function setPhase(next){
  $('question').disabled=next!=='running';
  for(const id of ['source-system','source-mic'])$(id).disabled=manual||next!=='ready';
  $('auto-question').disabled=manual||next==='ended';
+ $('review-options').hidden=!windowsReview||manual;
+ $('review-consent').disabled=next!=='ready'||manual;
+ $('review-offline').disabled=next!=='ready'||!$('review-consent').checked;
+ $('review-now').hidden=next!=='ended'||!review;
 }
 const questions=new QuestionCollector();
 const transcriptNodes=new Map();
@@ -106,10 +110,10 @@ function paintView(){const view=selectedView,index=view?.index??-1;
  if(answerSource._view!==view||answerSource._submission!==view?.submission){answerSource.replaceChildren();if(view){answerSource.append(submissionLabel(view)+(view.voiceTurn?.revision>1?' · 题干已更新（第 '+view.voiceTurn.revision+' 版）':''));const details=submissionDetails(view.submission);if(details)answerSource.append(details);}answerSource._view=view;answerSource._submission=view?.submission;}
  $('pin-answer').disabled=!view;$('answer-cancel').disabled=phase!=='running'||!currentView||currentView.finished;
 $('answer-prev').disabled=index<=0;$('answer-next').disabled=index<0||index===answerViews.length-1;$('answer-latest').disabled=!view||view===currentView;$('answer-position').textContent=view?`${index+1} / ${answerViews.length}`:'';$('answer-question').textContent=view?.question||'';$('answer').textContent=view?.text|| (view?'正在处理…':phase==='ready'?'点击底部「开始面试」，开始本场。':phase==='ended'?'本场未提问。':'在下方输入问题，或听取系统声音。');$('answer-kind').textContent=view?.kind||'等待提问';$('timing').textContent=view?.timing||'';
- const chooser=$('project-choices'), choices=view===currentView?(view?.termChoices||view?.choices):null;
+ const chooser=$('project-choices'), choices=view===currentView?view?.choices:null;
  if(chooser._choices!==choices||chooser._view!==view){
   chooser._choices=choices;chooser._view=view;chooser.replaceChildren();
-  for(const choice of choices||[])chooser.append(button(choice,()=>view.termChoices?chooseSpeechTerm(view,choice):ask(view.question,'answer',view.speech,{view,project:choice})));
+  for(const choice of choices||[])chooser.append(button(choice,()=>ask(view.question,'answer',view.speech,{view,project:choice})));
   chooser.hidden=!choices?.length;
  }
  for(const b of chooser.children)b.disabled=phase!=='running';
@@ -124,8 +128,17 @@ document.addEventListener('keydown',event=>{
  }
 });
 function answerEvent(e){if(awaiting){eventQueue.push(e);return;}if(e.requestId!==requestId || e.profileId!==profileId)return;
+ if(e.status==='start'||e.status==='clarify'){
+  if(contextRevision!==e.knowledgeRevision||e.resetConversation)conversation=[];
+  if(e.topicChanged){
+   $('condition-project').value=e.project||'';
+   currentView.previous=[];currentView.beforeConversation=[];
+  }
+  currentView.contextQuestion=e.topicQuestion||currentView.question;
+  contextRevision=e.knowledgeRevision;contextProject=e.project;
+ }
  if(e.status==='clarify'){currentView.kind='待确认项目';currentView.text=e.choices?.length?'这道题指的是哪个项目？选好后会继续回答原题。':'请在问题里写明项目名称，再发送。';currentView.choices=e.choices;currentView.finished=true;requestId=null;}
- if(e.status==='start'){if(contextRevision!==e.knowledgeRevision||e.resetConversation)conversation=[];contextProject=e.project;currentView.project=e.project;currentView.route=e.route;contextRevision=e.knowledgeRevision;currentView.citations=e.citations;currentView.kind=e.mode==='recognize'?'正在识别题干':e.decision==='direct'?'本地回答':'正在生成';}
+ if(e.status==='start'){currentView.project=e.project;currentView.route=e.route;currentView.citations=e.citations;currentView.kind=e.mode==='recognize'?'正在识别题干':e.decision==='direct'?'本地回答':'正在生成';}
  if(e.status==='append'){answerText+=e.text;currentView.text=answerText;currentView.kind=e.mode==='recognize'?'正在识别题干':'回答中';if(currentView.speechEnd!=null){
    const ms=Math.round(performance.now()-currentView.speechEnd),seconds=(ms/1000).toFixed(2);
    currentView.firstText??=seconds;
@@ -138,8 +151,9 @@ function answerEvent(e){if(awaiting){eventQueue.push(e);return;}if(e.requestId!=
    }
    currentView.timing='估计说完到首段 '+currentView.firstText+' 秒'+(currentView.firstSentence?' · 到首句 '+currentView.firstSentence+' 秒':'');
   }else currentView.timing=`提交到首段数据 ${(e.firstTokenMs/1000).toFixed(2)} 秒`;}
- if(e.status==='done'){if(e.mode==='recognize'){currentView.kind='题干已识别';if(currentView.imageRevision===imageRevision){$('question').value=answerText;notice('题干已填入输入框。请核对或修正，再点击“发送”。');}else notice('图片已变更，本次题干仅供回看，请重新识别当前图片。');}else{conversation.push({role:'user',content:currentView.project&&!currentQuestion.includes(currentView.project)?'关于'+currentView.project+'：'+currentQuestion:currentQuestion},{role:'assistant',content:answerText});conversation=conversation.slice(-6);currentView.kind='回答完成';}currentView.finished=true;currentView.timing+=` · 提交到完成 ${(e.elapsedMs/1000).toFixed(2)} 秒`;requestId=null;}
+ if(e.status==='done'){if(e.mode==='recognize'){currentView.kind='题干已识别';if(currentView.imageRevision===imageRevision){$('question').value=answerText;notice('题干已填入输入框。请核对或修正，再点击“发送”。');}else notice('图片已变更，本次题干仅供回看，请重新识别当前图片。');}else{const subject=currentView.contextQuestion;conversation.push({role:'user',content:currentView.project&&!subject.includes(currentView.project)?'关于'+currentView.project+'：'+subject:subject},{role:'assistant',content:answerText});conversation=conversation.slice(-6);currentView.kind='回答完成';}currentView.finished=true;currentView.timing+=` · 提交到完成 ${(e.elapsedMs/1000).toFixed(2)} 秒`;requestId=null;}
  if(e.status==='error'){currentView.kind='未完成';currentView.finished=true;notice(e.message);requestId=null;}
+ if(e.status==='citation-conflict'){answerText='';currentView.kind='引用待核对';currentView.text='回答引用与本题实际材料不一致。'+(currentView.citations?.length?'请展开下方原文核对，或重新提问。':'请重新提问。');currentView.finished=true;requestId=null;}
  if(e.status==='cancelled'){currentView.kind='已停止';currentView.finished=true;requestId=null;}
  paintView();
 }
@@ -147,57 +161,68 @@ api.on('answer:event',answerEvent);
 function recentQuestion(){return currentQuestion&&currentView?.mode==='answer'&&performance.now()-currentView.askedAt<questions.followupTtlMs?currentQuestion:'';}
 function clearVoiceQuestions(){clearTimeout(questionTimer);questions.clear();}
 async function ask(text,mode='answer',speech=null,retry=null){
- if(retry&&(retry.view!==currentView||!(retry.term?retry.view.termChoices?.includes(retry.term):retry.view.choices?.includes(retry.project))))return;
+ if(retry&&(retry.view!==currentView||!retry.view.choices?.includes(retry.project)))return;
  if(phase!=='running')throw new Error('请先开始或继续面试。');
  const input=mode==='recognize'?'识别图片题干':(typeof text==='string'?text:$('question').value).trim() || (images.length?'请先准确识别图片中的题目，再给出解答。':'');
  if(!input)throw new Error('请先输入问题或添加截图');
- const decision=speech?.turn|| (speech&&!retry&&!images.length?resolveSpeechTerms(input,recentQuestion()):null);
+ const decision=speech?.turn|| (speech&&!retry&&!images.length?resolveSpeechTerms(input,speech.termContext):null);
  const question=decision?.question||input;
  const automatic=speech?.submission?.kind==='voice-auto';
  const reuse=retry?.view||(speech?.turn&&speech.turn.id===currentView?.voiceTurn?.id?currentView:null);
  if(!speech?.turn&&!retry)clearVoiceQuestions();
  const newTopic=speech?.turn?.resetTopic&&!reuse;
- if(newTopic){conversation=[];contextProject=null;}
+ if(newTopic){conversation=[];contextProject=null;$('condition-project').value='';}
  const beforeConversation=reuse?.beforeConversation||conversation.slice();
  const previous=mode==='answer'&&$('followup').checked?(reuse?.previous||beforeConversation).slice():[];
  // A follow-up may arrive before the preceding answer finishes. Keep its question, not unfinished model text.
- if(mode==='answer'&&$('followup').checked&&!reuse&&!newTopic&&currentView?.mode==='answer'&&!currentView.finished)previous.push({role:'user',content:currentView.question});
+ if(mode==='answer'&&$('followup').checked&&!reuse&&!newTopic&&currentView?.mode==='answer'&&!currentView.finished)previous.push({role:'user',content:currentView.contextQuestion||currentView.question});
  notice();const epoch=answerEpoch+1;await cancelAnswer();if(epoch!==answerEpoch||phase!=='running')return;
  if(reuse)conversation=beforeConversation.slice();
  currentQuestion=question;answerText='';const view=reuse||{index:answerViews.length};
- Object.assign(view,{question,speech,voiceTurn:speech?.turn,speechEnd:retry?null:speech?.end,beforeConversation,previous,askedAt:performance.now(),
-  text:'',kind:'准备中',timing:'',firstText:null,firstSentence:null,citations:[],choices:null,termChoices:automatic?null:decision?.choices||null,
+ Object.assign(view,{question,contextQuestion:question,speech,voiceTurn:speech?.turn,speechEnd:retry?null:speech?.end,beforeConversation,previous,askedAt:performance.now(),
+  text:'',kind:'准备中',timing:'',firstText:null,firstSentence:null,citations:[],choices:null,uncertainTerm:retry?retry.view.uncertainTerm:uncertainSpeechTerm(decision?.choices),
   mode,imageRevision,finished:false,retryProject:retry?.project,submission:images.length?{kind:'image'}:speech?.submission||view.submission||{kind:'manual'}});
  if(!reuse){
   view.button=button('',()=>chooseView(view,true));const title=document.createElement('div'),source=document.createElement('small');source.className='muted';view.button.append(title,source);
   answerViews.push(view);$('question-list').append(view.button);
  }
  view.button.title=question;view.button.firstElementChild.textContent=question;view.button.querySelector('small').textContent=submissionLabel(view);
- if(view.termChoices){view.kind='待确认术语';view.text=speechClarification(view.termChoices);view.finished=true;}
  currentView=view;
  if(speech&&!automatic)$('question').value=question;
  if(!$('pin-answer').checked||!selectedView||selectedView===view)chooseView(view);else paintView();
- if(view.termChoices)return;
- awaiting=true;try{const r=await call('answer:start',{profileId,sessionId:meetingId,question,mode,submission:view.submission,confirmedProject:retry?.project,conditions:retry?.project?{...conditions(),project:retry.project}:conditions(),context:{profileId,knowledgeRevision:contextRevision,project:contextProject},previous:previous.slice(-6),spoken:!!speech,images:images.map(i=>i.dataUrl)});if(epoch===answerEpoch)requestId=r.requestId;}catch(e){if(epoch===answerEpoch){currentView.kind='未完成';currentView.finished=true;paintView();}throw e;}finally{if(epoch===answerEpoch){awaiting=false;const queued=eventQueue;eventQueue=[];queued.forEach(answerEvent);}}
-}
-function chooseSpeechTerm(view,term){
- if(view!==currentView||!view.termChoices?.includes(term))return;
- if(term===editSpeechTerm){$('question').focus();$('question').select();return;}
- const turn=view.voiceTurn?questions.chooseTerm(view.voiceTurn.id,view.voiceTurn.revision,term):null;
- const question=turn?.question||resolveSpeechTerms(view.question,'',term).question;
- return ask(question,'answer',{...view.speech,turn},{view,term});
+ awaiting=true;try{const r=await call('answer:start',{profileId,sessionId:meetingId,question,mode,submission:view.submission,uncertainTerm:view.uncertainTerm,confirmedProject:retry?.project,conditions:retry?.project?{...conditions(),project:retry.project}:conditions(),context:{profileId,knowledgeRevision:contextRevision,project:contextProject},previous:previous.slice(-6),spoken:!!speech,images:images.map(i=>i.dataUrl)});if(epoch===answerEpoch)requestId=r.requestId;}catch(e){if(epoch===answerEpoch){currentView.kind='未完成';currentView.finished=true;paintView();}throw e;}finally{if(epoch===answerEpoch){awaiting=false;const queued=eventQueue;eventQueue=[];queued.forEach(answerEvent);}}
 }
 $('ask').onclick=action(()=>ask());$('answer-cancel').onclick=action(cancelAnswer);$('clear-context').onclick=action(resetContext);
 $('question').onkeydown=event=>{if((event.ctrlKey || event.metaKey)&&event.key==='Enter'){event.preventDefault();action(()=>ask())();}};
 
+function reviewEvent(kind, fields={}) {
+ if(review && !review.failed) api.reviewEvent({sessionId:meetingId,ms:Math.max(0,performance.now()-review.origin),kind,...fields});
+}
+function reviewLabel(text) {
+ $('review-indicator').hidden=false;$('review-indicator').textContent=text;
+}
+$('review-consent').onchange=()=>{$('review-offline').disabled=!$('review-consent').checked;};
+api.on('review:error',v=>{
+ if(!review || v.sessionId!==meetingId)return;
+ review.failed=true;reviewLabel(v.message+'。结束后仍可导出已保存的部分。');
+});
+function noTranscription(reason){
+ review.cloud=false;closeEncoders();
+ $('asr-status').textContent=reason;
+ reviewEvent('event',{text:reason});
+}
 const encoders=new Map();
 function closeEncoders(){for(const encoder of encoders.values())encoder.close();encoders.clear();}
-let usePCM=false;
+let usePCM=false, savedASRModel;
 const audio=new CaptureSession({beforeCapture:async identity=>{
- $('asr-status').textContent='连接语音识别…';
+ if(review){
+  review.cloud=false;review.lastState='preparing';review.down=new Set();review.firstSequence=new Map();
+  if($('review-offline').checked){noTranscription('本段仅本地录音，未开启转写');return;}
+ }
+ $('asr-status').textContent=savedASRModel ? '正在连接语音识别 · '+savedASRModel.label : '正在连接语音识别…';
  closeEncoders();
  let format='pcm';
- if(!usePCM&&await supportsOggOpus()){
+ if(!usePCM && savedASRModel?.formats.includes('opus') && await supportsOggOpus()){
    if(audio.generation!==identity.generation||audio.state!=='preparing')throw Error('声音采集已取消');
    try{
      for(const source of identity.sources){
@@ -205,7 +230,9 @@ const audio=new CaptureSession({beforeCapture:async identity=>{
          if(audio.generation===frame.generation&&audio.sessionId===frame.sessionId&&encoders.get(source)===encoder)api.audioFrame(frame);
        },onError:()=>{
          if(encoders.get(source)!==encoder)return;
-         usePCM=true;notice('语音压缩暂时不可用，点击「继续」将使用原始音频。');audio.pause().catch(()=>{});
+         usePCM=true;
+         if(review){noTranscription('语音编码中断，本地录音继续。暂停并继续可重连。');call('asr:stop').catch(()=>{});return;}
+         notice('语音压缩暂时不可用，点击「继续」将使用原始音频。');audio.pause().catch(()=>{});
        }});
        encoders.set(source,encoder);
      }
@@ -213,16 +240,39 @@ const audio=new CaptureSession({beforeCapture:async identity=>{
    }catch{closeEncoders();usePCM=true;}
  }
  if(audio.sessionId!==identity.sessionId||audio.generation!==identity.generation||audio.state!=='preparing')throw Error('声音采集已取消');
- const result=await call('asr:start',{...identity,format});
- if(!result.ready)throw new Error('识别连接已取消');
+ const connecting=call('asr:start',{...identity,format}).then(result=>{
+  if(!result.ready)throw new Error('识别连接已取消');
+ });
+ if(!review){await connecting;return;}
+ const recording=review;
+ const current=()=>review===recording && audio.sessionId===identity.sessionId &&
+   audio.generation===identity.generation && ['preparing','capturing'].includes(audio.state);
+ reviewEvent('event',{text:'正在连接转写，连接前的声音仅录在本地'});
+ connecting.then(()=>{
+  if(current()){review.cloud=true;reviewEvent('event',{text:'转写连接已就绪'});}
+ }).catch(e=>{
+  if(current())noTranscription('未连接转写服务，本段仅录音。'+e.message);
+ });
 },onFrame:frame=>{
+ if(review){
+  reviewEvent('pcm',{source:frame.source,ms:Math.max(0,frame.captureStartMs-review.origin),quiet:audio.sources[frame.source]?.level<0.003,data:frame.data});
+  if(!review.cloud || review.down.has(frame.source))return;
+  // The local recording may already have frames when this ASR generation becomes ready.
+  if(!review.firstSequence.has(frame.source))review.firstSequence.set(frame.source,frame.sequence);
+  frame={...frame,sequence:frame.sequence-review.firstSequence.get(frame.source)};
+ }
  const encoder=encoders.get(frame.source);
  if(encoder)encoder.write(frame);else api.audioFrame(frame);
 },onStatus:s=>{
+ if(review && s.state!==review.lastState){
+  review.lastState=s.state;
+  const message={capturing:'开始接收选中的音源',paused:'录制暂停',ended:'停止采音',error:'采音中断：'+s.message}[s.state];
+  if(message){reviewEvent('event',{text:message});if(!review.failed)reviewLabel('本场已开启录制 · '+message);}
+ }
  $('audio-status').textContent=s.message || ({capturing:'正在采集',preparing:'正在准备',paused:'已暂停',ended:'已结束'}[s.state]||s.state);
  for(const source of ['system','mic']){const state=s.sources[source];$(source+'-level').value=state?.level||0;$(source+'-ready').textContent=state?.firstFrame?'已收到音频':state?.state==='waiting-first-frame'?'等待首帧':'未采集';}
  if(!manual&&['starting','running','paused'].includes(phase)){
-  if(s.state==='capturing'&&phase==='starting'){setPhase('running');paintView();}
+  if(s.state==='capturing'&&phase==='starting'){setPhase('running');paintView();scheduleVoiceQuestion();}
   if(['paused','error'].includes(s.state)&&phase!=='paused'){setPhase('paused');if(s.state==='error')notice(s.message||'音频采集失败，请检查设备并点击「继续」重试。');}
  }
  if(['paused','ended','error'].includes(s.state)){closeEncoders();clearTimeout(questionTimer);questions.clear();call('asr:stop').catch(()=>{});if(!interruptedAudio)cancelAnswer().catch(()=>{});}
@@ -230,7 +280,8 @@ const audio=new CaptureSession({beforeCapture:async identity=>{
 async function stopAudio(){clearTimeout(questionTimer);questions.clear();await audio.end();await call('asr:stop');}
 $('enter-meeting').onclick=()=>{
  if(phase!=='outside'||!profileId)return;
- meetingId=crypto.randomUUID();
+ meetingId=crypto.randomUUID();review=null;
+ $('review-consent').checked=false;$('review-offline').checked=false;$('review-indicator').hidden=true;
  manual=$('session-manual').checked;clearMeeting();notice();showPage('workspace');setPhase('ready');paintView();$('audio-start').focus();
 };
 async function startMeeting(){
@@ -240,7 +291,14 @@ async function startMeeting(){
  if(manual){setPhase('running');paintView();$('question').focus();return;}
  if(!resuming&&!$('source-system').checked&&!$('source-mic').checked)throw new Error('请至少选择一种声音来源，或返回准备页勾选「仅手动输入问题」。');
  setPhase('starting');
- try{if(resuming&&audio.state==='paused')await audio.resume();
+ try{
+  if(!resuming && windowsReview && $('review-consent').checked){
+   const id=meetingId, origin=performance.now();
+   await call('review:begin',{profileId,sessionId:id,consent:true,selected:['system','mic'].filter(s=>$('source-'+s).checked)});
+   if(phase!=='starting'||meetingId!==id){await call('review:finish',{sessionId:id,ms:0});return;}
+   review={origin,down:new Set()};reviewLabel('本场已开启录制 · 等待音源');
+  }
+  if(resuming&&audio.state==='paused')await audio.resume();
  else await audio.start({system:$('source-system').checked,mic:$('source-mic').checked});}
  catch(e){if(phase==='starting')setPhase(resuming?'paused':'ready');throw e;}
  if(phase==='running')interruptedAudio=false;
@@ -271,10 +329,13 @@ $('end-confirm').onclick=action(async()=>{
  if(!['running','paused','starting'].includes(phase))return;
  setPhase('ending');$('end-dialog').close();
  try{await cancelAnswer();}finally{
-  try{if(!manual)await stopAudio();}finally{setPhase('ended');paintView();if(exitAfterEnd)leaveMeeting();else $('leave-meeting').focus();}
+  try{if(!manual)await stopAudio();}finally{
+   try{if(review){await call('review:finish',{sessionId:meetingId,ms:performance.now()-review.origin});if(!review.failed)reviewLabel('本场录制已保存，可导出复盘包。');}}
+   finally{setPhase('ended');paintView();if(exitAfterEnd)leaveMeeting();else $('leave-meeting').focus();}
+  }
  }
 });
-api.on('asr:status',s=>{if(manual||s.sessionId!==audio.sessionId||s.generation!==audio.generation)return;$('asr-status').textContent=(s.source==='mic'?'麦克风':'系统')+'识别：'+({ready:'已连接',connecting:'连接中',stopped:'已停止',error:'异常'}[s.state]||s.state);if(s.state==='error'&&['starting','running'].includes(phase)){interruptedAudio=true;notice((s.message||'识别连接失败')+'。未听全的问题可重问，点「继续」重新连接，也可在本场改用打字。');audio.pause().catch(()=>{});}});
+api.on('asr:status',s=>{if(manual||s.sessionId!==audio.sessionId||s.generation!==audio.generation)return;$('asr-status').textContent=(s.source==='mic'?'麦克风':'系统')+'识别：'+({ready:'已连接',connecting:'连接中',stopped:'已停止',error:'异常'}[s.state]||s.state)+' · '+(s.model||savedASRModel?.label||'语音服务');if(s.state==='error'&&['starting','running'].includes(phase)){if(review){review.down.add(s.source);reviewEvent('event',{text:(s.source==='mic'?'麦克风':'系统声音')+'转写中断，本地录音继续'});notice('转写中断，本地录音继续。可暂停并继续以重连转写。');return;}interruptedAudio=true;notice((s.message||'识别连接失败')+'。未听全的问题可重问，点「继续」重新连接，也可在本场改用打字。');audio.pause().catch(()=>{});}});
 function voiceTiming(t){
  const end=Number.isFinite(t.sourceCaptureStartMs)&&t.sourceCaptureStartMs>=0&&Number.isFinite(t.providerEndMs)&&t.providerEndMs>=0?t.sourceCaptureStartMs+t.providerEndMs:null;
  return {end:end!==null&&end>=0&&end<=performance.now()?end:null};
@@ -282,33 +343,44 @@ function voiceTiming(t){
 function transcriptSubmission(kind,audioSource,segments){return {kind,audioSource,segments:segments.map(({segmentId,revision,text})=>({segmentId,revision,text}))};}
 function submitVoiceQuestion(){
  if(phase!=='running'||!$('auto-question').checked||images.length)return;
+ const pending=questions.pending.size;
  const text=questions.flush(undefined,recentQuestion());
- if(!text)return;
+ if(!text){if(questions.pending.size<pending)scheduleVoiceQuestion();return;}
  const turn=questions.lastTurn;
  const segments=turn.segments.map(({segmentId,revision,rawText})=>({segmentId,revision,text:rawText}));
  const ends=turn.segments.map(entry=>entry.speechEnd);
  const end=ends.every(Number.isFinite)?Math.max(...ends):null;
- action(()=>ask(text,'answer',{end,turn,submission:transcriptSubmission('voice-auto','system',segments)}))();
+ action(()=>ask(text,'answer',{end,turn,submission:transcriptSubmission('voice-auto','system',segments)}))().finally(scheduleVoiceQuestion);
 }
 function scheduleVoiceQuestion(){
  clearTimeout(questionTimer);
+ if(phase!=='running'||!$('auto-question').checked||images.length)return;
  const wait=questions.waitMs();
  if(wait!==null)questionTimer=setTimeout(submitVoiceQuestion,wait);
 }
 $('auto-question').onchange=clearVoiceQuestions;
-api.on('asr:transcript',t=>{if(phase!=='running'||!['preparing','capturing'].includes(audio.state)||t.sessionId!==audio.sessionId||t.generation!==audio.generation)return;
- $('transcript-empty')?.remove();const key=t.source+':'+t.segmentId;let node=transcriptNodes.get(key);if(!node){node=document.createElement('div');node.className='transcript';transcriptNodes.set(key,node);$('transcripts').append(node);if(transcriptNodes.size>100){const first=transcriptNodes.keys().next().value;transcriptNodes.get(first).remove();transcriptNodes.delete(first);}}node.replaceChildren();const label=document.createElement('small'),content=document.createElement('div');label.textContent=(t.source==='mic'?'我的麦克风':'系统声音')+(t.isFinal?' · 已确认':' · 识别中');content.textContent=t.text;node.append(label,content);if(t.isFinal)node.append(button('用这段提问',()=>{$('question').value=t.text;return ask(t.text,'answer',{...voiceTiming(t),submission:transcriptSubmission('transcript-click',t.source,[t])});}));$('transcripts').scrollTop=$('transcripts').scrollHeight;
- if(!$('auto-question').checked||images.length||t.source!=='system')return;
- if(questions.startsNewTopic(t)&&questions.pending.size){
-  clearTimeout(questionTimer);
-  submitVoiceQuestion();
-  questions.discardIncomplete();
+api.on('asr:transcript',t=>{
+ if(review && t.isFinal && t.sessionId===audio.sessionId && t.generation===audio.generation && ['starting','running','ending'].includes(phase)){
+  const timed=Number.isFinite(t.sourceCaptureStartMs)&&Number.isFinite(t.providerStartMs);
+  reviewEvent('text',{source:t.source,segment:t.segmentId,revision:t.revision,text:t.text,
+   ms:Math.max(0,(timed?t.sourceCaptureStartMs+t.providerStartMs:performance.now())-review.origin),
+   question:t.source==='system' && isQuestion(t.text,true)});
  }
- const reviseSubmitted=currentView?.voiceTurn?.id===questions.lastTurn?.id&&(!currentView?.finished||!!currentView?.termChoices);
+ // System audio can already produce transcripts while the microphone is still opening.
+ if(!['starting','running'].includes(phase)||!['preparing','capturing'].includes(audio.state)||t.sessionId!==audio.sessionId||t.generation!==audio.generation)return;
+ $('transcript-empty')?.remove();const key=t.source+':'+t.segmentId;let node=transcriptNodes.get(key);if(!node){node=document.createElement('div');node.className='transcript';transcriptNodes.set(key,node);$('transcripts').append(node);if(transcriptNodes.size>100){const first=transcriptNodes.keys().next().value;transcriptNodes.get(first).remove();transcriptNodes.delete(first);}}node.replaceChildren();const label=document.createElement('small'),content=document.createElement('div');label.textContent=(t.source==='mic'?'我的麦克风':'系统声音')+(t.isFinal?' · 已确认':' · 识别中');content.textContent=t.text;node.append(label,content);
+ if(t.isFinal){
+  // An older transcript belongs to the topic heard at the time, even if clicked later.
+  node.termContext ??= recentQuestion();
+  node.append(button('用这段提问',()=>{$('question').value=t.text;return ask(t.text,'answer',{...voiceTiming(t),termContext:node.termContext,submission:transcriptSubmission('transcript-click',t.source,[t])});}));
+ }
+ $('transcripts').scrollTop=$('transcripts').scrollHeight;
+ if(!$('auto-question').checked||images.length||t.source!=='system')return;
+ const reviseSubmitted=currentView?.voiceTurn?.id===questions.lastTurn?.id&&(!currentView?.finished||currentView?.uncertainTerm);
  const result=questions.accept(t,undefined,{reviseSubmitted,speechEnd:t.isFinal?voiceTiming(t).end:null});
  if(result.discarded)notice('转写片段过长，已停止自动提交；请从右侧选段或手动整理问题。');
  if(result.correction&&!result.pending)notice('上一段转写已修订，当前答案保留；可在右侧点击“用这段提问”重新回答。');
- if(result.pending!==undefined)scheduleVoiceQuestion();
+ if(result.pending!==undefined&&phase==='running')scheduleVoiceQuestion();
 });
 
 function renderImages(){$('images').replaceChildren();$('recognize-images').disabled=phase!=='running'||!images.length;images.forEach((image,index)=>{const box=document.createElement('div');box.className='image-item';const img=document.createElement('img');img.src=image.dataUrl;img.alt=`待提交截图 ${index+1}`;img.tabIndex=0;img.onclick=()=>{$('image-preview').src=image.dataUrl;$('image-dialog').showModal();};img.onkeydown=e=>{if(e.key==='Enter')img.click();};const controls=document.createElement('div');controls.className='image-tools';const left=button('←',()=>{[images[index-1],images[index]]=[images[index],images[index-1]];imageRevision++;renderImages();});left.disabled=index===0;left.title='向前移动';const right=button('→',()=>{[images[index+1],images[index]]=[images[index],images[index+1]];imageRevision++;renderImages();});right.disabled=index===images.length-1;right.title='向后移动';controls.append(left,right,button('移除',()=>{images.splice(index,1);imageRevision++;renderImages();}));box.append(img,controls);$('images').append(box);});}
@@ -425,17 +497,19 @@ async function runTrial(input,confirmedProject){
  heading.textContent=question;
  meta.className='muted';meta.textContent=[result.needsProjectClarification?'待确认项目':result.route,...Object.values(result.conditions)].filter(Boolean).join(' · ');
  row.append(heading,meta,detail);out.replaceChildren(row);
+ if(result.resetConversation)trialPrevious=[];
+ if(result.topicChanged)$('condition-project').value=result.project||'';
+ trialContext={profileId:owner,knowledgeRevision:result.knowledgeRevision,project:result.project};
  if(result.needsProjectClarification){
   detail.textContent=result.projectChoices?.length?'这道题指的是哪个项目？':'请在问题里写明项目名称，再试问。';
   for(const project of result.projectChoices||[])row.append(button(project,()=>runTrial(question,project)));
   return;
  }
- if(result.resetConversation)trialPrevious=[];
- const contextualQuestion=result.project&&!question.includes(result.project)?'关于'+result.project+'：'+question:question;
+ const subject=result.topicQuestion||question;
+ const contextualQuestion=result.project&&!subject.includes(result.project)?'关于'+result.project+'：'+subject:subject;
  trialPrevious.push({role:'user',content:contextualQuestion});
  // Keep the turn boundary used by live routing even when there is no local answer text.
  trialPrevious.push({role:'assistant',content:result.answer||''});trialPrevious=trialPrevious.slice(-6);
- trialContext={profileId:owner,knowledgeRevision:result.knowledgeRevision,project:result.project};
  detail.textContent=result.decision==='direct'?result.answer:result.items.length?'面试时会参考下列材料。请检查原文是否包含题目所需的事实。':'当前没有可引用的本地材料。可补充原文或保存一条自己的问答。';
  if(result.decision!=='direct' && result.reasons?.length){
   const reason=document.createElement('p');reason.className='muted';reason.textContent=result.reasons.join('。');row.append(reason);
@@ -470,8 +544,9 @@ $('trial-alias-edit').onclick=action(async()=>{
 $('open-trial').onclick=action(openTrial);
 $('prep-trial').onclick=action(async()=>{showPage('knowledge');await refreshKnowledge();await openTrial();});
 function showCommon(){const term=$('common-filter').value.trim().toLowerCase(),list=$('common-results');list.replaceChildren();
- for(const entry of commonEntries||[]){if(![entry.question,entry.topic,...entry.aliases].join(' ').toLowerCase().includes(term))continue;
- const d=document.createElement('details'),s=document.createElement('summary'),p=document.createElement('p');s.textContent=entry.topic+' · '+entry.question;p.textContent=entry.answer+'（110 题高频重点版第 '+entry.id+' 题）';d.append(s,p);list.append(d);}
+ if(commonEntries)$('common-bank').querySelector('summary').textContent='公共技术题库 · '+commonEntries.length+' 题';
+ for(const entry of commonEntries||[]){if(![entry.question,entry.topic,entry.source,...entry.aliases].join(' ').toLowerCase().includes(term))continue;
+ const d=document.createElement('details'),s=document.createElement('summary'),p=document.createElement('p');s.textContent=entry.topic+' · '+entry.question;p.textContent=entry.answer+'（'+entry.source+'）';d.append(s,p);list.append(d);}
  if(!list.children.length)list.textContent='没有找到匹配题目。';}
 $('common-bank').ontoggle=action(async()=>{if($('common-bank').open){commonEntries??=await call('common:list');showCommon();}});
 $('common-filter').oninput=showCommon;
@@ -585,7 +660,7 @@ function historyTiming(row){
 }
 let historyEpoch=0,historyOwner=null;
 function clearHistoryView(){
- ++historyEpoch;historyOwner=null;
+ ++historyEpoch;historyOwner=null;$('review-actions').hidden=true;
  $('history-list').replaceChildren();$('history-count').textContent='';
  $('history-session').replaceChildren(new Option('全部场次',''));$('history-order').value='recent';
 }
@@ -594,14 +669,20 @@ async function refreshHistory(){
  if(historyOwner!==owner){clearHistoryView();historyOwner=owner;}
  const epoch=++historyEpoch;
  if(!owner)return;
- const rows=await call('history:list',owner);
+ const [rows,recordings]=await Promise.all([call('history:list',owner),call('review:list',owner)]);
  if(epoch!==historyEpoch||owner!==profileId||owner!==$('profile').value)return;
  const selected=scope.value,sessions=new Map();
  // Rows are newest first. Each label uses the earliest retained answer in that meeting.
  for(const row of rows)if(row.sessionId)sessions.set(row.sessionId,row.createdAt);
  scope.replaceChildren(new Option('全部场次',''));
- for(const [id,date] of sessions)scope.add(new Option(new Date(date).toLocaleString()+' 首条记录',id));
+ const recorded=new Map(recordings.map(r=>[r.id,r]));
+ for(const r of recordings)sessions.set(r.id,r.started);
+ for(const [id,date] of [...sessions].sort((a,b)=>new Date(b[1])-new Date(a[1]))){
+  const rec=recorded.get(id);
+  scope.add(new Option(new Date(date).toLocaleString()+(rec?(rec.duration===null||rec.interrupted?' · 录制中断':' · 有复盘录制'):' 首条记录'),id));
+ }
  if(sessions.has(selected))scope.value=selected;
+ $('review-actions').hidden=!recorded.has(scope.value);
  const scoped=scope.value?rows.filter(row=>row.sessionId===scope.value):rows;
  const automatic=scoped.filter(row=>row.submission?.kind==='voice-auto');
  const measured=automatic.filter(hasSentenceTime);
@@ -631,8 +712,27 @@ async function refreshHistory(){
 }
 $('history-order').onchange=$('history-session').onchange=action(refreshHistory);
 $('refresh-history').onclick=action(refreshHistory);
-async function loadSettings(){const s=await call('settings:get');$('base-url').value=s.baseURL;$('model').value=s.model;$('asr-base-url').value=s.asrBaseURL;$('vision-base-url').value=s.visionBaseURL;$('vision-model').value=s.visionModel;$('key-status').textContent='密钥来源：'+s.keySource;$('asr-key-status').textContent=s.asrKeyConfigured?'已读取百炼配置；使用北京实时语音服务。':'尚未配置百炼密钥。';}
-$('settings-form').onsubmit=action(async e=>{e.preventDefault();await stopAudio();await cancelAnswer();await call('settings:save',{baseURL:$('base-url').value,model:$('model').value,apiKey:$('api-key').value,asrKey:$('asr-key').value,asrBaseURL:$('asr-base-url').value,visionBaseURL:$('vision-base-url').value,visionModel:$('vision-model').value,visionKey:$('vision-key').value});for(const id of ['api-key','asr-key','vision-key'])$(id).value='';await loadSettings();notice('服务设置已保存，密钥未写入明文文件。');});
+async function exportReview(sessionId) {
+ const owner=profileId;
+ if(owner!==$('profile').value||!sessionId)return;
+ const result=await call('review:export',{profileId:owner,sessionId});
+ if(result&&owner===profileId)notice('复盘包已保存到 '+result.file+'。完整解压后打开 index.html。');
+}
+$('review-now').onclick=action(()=>exportReview(meetingId));
+$('review-export').onclick=action(()=>exportReview($('history-session').value));
+$('review-delete').onclick=action(async()=>{
+ const sessionId=$('history-session').value;
+ if(!sessionId || profileId!==$('profile').value || !confirm('删除本场本地录音和逐字稿？此操作无法撤销，已导出的文件和问答历史会保留。'))return;
+ await call('review:delete',{profileId,sessionId});await refreshHistory();
+});
+async function loadSettings(){
+ const s=await call('settings:get');
+ const select=$('asr-model');
+ select.replaceChildren(...s.asrModels.map(model=>new Option(model.label,model.id)));
+ select.value=s.asrModel;
+ savedASRModel=s.asrModels.find(model=>model.id===s.asrModel);
+ $('base-url').value=s.baseURL;$('model').value=s.model;$('asr-base-url').value=s.asrBaseURL;$('vision-base-url').value=s.visionBaseURL;$('vision-model').value=s.visionModel;$('key-status').textContent='密钥来源：'+s.keySource;$('asr-key-status').textContent=s.asrKeyConfigured?'已读取百炼配置；使用北京实时语音服务。':'尚未配置百炼密钥。';}
+$('settings-form').onsubmit=action(async e=>{e.preventDefault();await stopAudio();await cancelAnswer();await call('settings:save',{baseURL:$('base-url').value,model:$('model').value,apiKey:$('api-key').value,asrKey:$('asr-key').value,asrModel:$('asr-model').value,asrBaseURL:$('asr-base-url').value,visionBaseURL:$('vision-base-url').value,visionModel:$('vision-model').value,visionKey:$('vision-key').value});for(const id of ['api-key','asr-key','vision-key'])$(id).value='';await loadSettings();notice('服务设置已保存，密钥未写入明文文件。');});
 window.addEventListener('beforeunload',()=>audio.end());
 for(const b of document.querySelectorAll('.tray-button'))b.onclick=action(async()=>{
  if(phase==='running'){
@@ -641,5 +741,5 @@ for(const b of document.querySelectorAll('.tray-button'))b.onclick=action(async(
  if(['starting','running','ending'].includes(phase))return;
  await call('window:to-tray');
 });
-async function init(){showPage('prepare');setPhase('outside');await refreshProfiles();const info=await call('app:info');if(info.platform==='darwin'){for(const key of document.querySelectorAll('.shortcut-strip kbd'))key.textContent=key.textContent.replace('Ctrl','⌘');}for(const b of document.querySelectorAll('.tray-button'))b.hidden=!info.trayAvailable;$('protection').textContent=info.protected?'窗口保护已开启 · 共享效果待实测':'窗口保护未开启';$('data-path').textContent=info.dataPath;for(const d of await call('capture:displays')){const o=document.createElement('option');o.value=d.id;o.textContent=d.label+(d.primary?'（主屏）':'');$('display').append(o);}if(!info.shortcutRegistered)notice('截图快捷键被其他软件占用，可使用“框选截图”按钮。');await loadSettings();document.body.dataset.ready='true';}
+async function init(){showPage('prepare');setPhase('outside');await refreshProfiles();const info=await call('app:info');windowsReview=info.platform==='win32';if(info.platform==='darwin'){for(const key of document.querySelectorAll('.shortcut-strip kbd'))key.textContent=key.textContent.replace('Ctrl','⌘');}for(const b of document.querySelectorAll('.tray-button'))b.hidden=!info.trayAvailable;$('protection').textContent=info.protected?'窗口保护已开启 · 共享效果待实测':'窗口保护未开启';$('data-path').textContent=info.dataPath;for(const d of await call('capture:displays')){const o=document.createElement('option');o.value=d.id;o.textContent=d.label+(d.primary?'（主屏）':'');$('display').append(o);}if(!info.shortcutRegistered)notice('截图快捷键被其他软件占用，可使用“框选截图”按钮。');await loadSettings();document.body.dataset.ready='true';}
 init().catch(e=>notice('初始化失败：'+e.message));
