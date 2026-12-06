@@ -115,7 +115,8 @@ test('project implementation, responsibilities and measured capacity require the
   for (const q of ['你们项目怎么接 MCP', '你负责哪部分', '项目实际显存并发多少',
     '项目实际显存用量和并发数是多少', '项目上线后实际能支撑多少并发？', '你们当时实际用了多少显存？',
     '你们的 MCP 服务是怎么接的？', '你们当时用的是哪款模型，为什么？', '你们线上 RAG 用的真实召回率是多少？',
-    '简历上那套系统的显存开销是多少？', '你部署过的模型实际并发是多少？']) {
+    '简历上那套系统的显存开销是多少？', '你部署过的模型实际并发是多少？',
+    '你平时用 AI 写了多少代码？', 'AI 写代码的比例多少？', '你平时使用 AI 写代码的比例是多少？']) {
     const result = chooseAnswer(q, store.search(profile, q));
     assert.equal(result.route, '个人资料待补', q);
     assert.deepEqual(result.items, [], q);
@@ -132,6 +133,19 @@ test('project implementation, responsibilities and measured capacity require the
   assert.equal(withProject.route, '结合个人资料生成');
   assert.deepEqual(withProject.items.map(item => item.sourceId), [doc.id]);
   assert.equal(chooseAnswer(q, store.search(profile, q)).route, '个人资料待补');
+});
+test('imported technical presets accept equivalent spelling and keep personal follow-ups separate', () => {
+  const harness = entries.find(e => e.source.endsWith(' · T15'));
+  assert.match(harness.question, /Harness/);
+  assert.equal(findCommonAnswer('请问，' + harness.question.toLowerCase()), harness);
+  for (const question of [
+    '你们项目里是怎么用 Agent Harness 的？',
+    '为什么你们没有用 BM25？',
+    '你平时使用 AI 写代码的比例是多少？'
+  ]) assert.equal(findCommonAnswer(question), null, question);
+  const quantitative = entries.find(e => e.source.endsWith(' · T34 追问'));
+  assert.match(quantitative.question, /7B/i);
+  assert.equal(findCommonAnswer(quantitative.question.replace(/7B/i, '70B')), null);
 });
 test('direct answers preserve personal sources and restrictions',()=>{
   const q='为什么需要混合检索';

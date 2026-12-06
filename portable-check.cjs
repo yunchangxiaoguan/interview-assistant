@@ -115,6 +115,10 @@ async function run({app,win,store,dataPath,tray,trayMenu}){
   const publicEntries=require('./common-bank.cjs').entries;
   const mcp=publicEntries.find(e=>e.id===112);
   assert.ok(mcp && mcp.question.includes('MCP'));
+  const harness=publicEntries.find(e=>e.source.endsWith(' · T15'));
+  assert.ok(harness && harness.question.includes('Harness'));
+  const kvCache=publicEntries.find(e=>e.source.endsWith(' · rep_attn_kv'));
+  assert.ok(kvCache && kvCache.question.includes('KV Cache'));
   await evaluate("document.querySelector('#common-bank summary').click()");
   await wait("document.querySelectorAll('#common-results details').length==="+publicEntries.length);
   await evaluate("document.getElementById('common-filter').value='RRF';document.getElementById('common-filter').dispatchEvent(new Event('input'))");
@@ -123,6 +127,8 @@ async function run({app,win,store,dataPath,tray,trayMenu}){
   assert.ok(rrfTitles.length<publicEntries.length);
   await evaluate("document.getElementById('common-filter').value='MCP';document.getElementById('common-filter').dispatchEvent(new Event('input'))");
   assert.ok((await evaluate("document.getElementById('common-results').textContent")).includes(mcp.source));
+  await evaluate("document.getElementById('common-filter').value='T15';document.getElementById('common-filter').dispatchEvent(new Event('input'))");
+  assert.ok((await evaluate("document.getElementById('common-results').textContent")).includes(harness.answer));
   for(const doc of store.listDocuments(owner))store.deleteDocument(owner,doc.id);
   await evaluate("document.querySelector('[data-page=prepare]').click()");
   await click('session-manual');await click('enter-meeting');await wait('document.body.dataset.sessionState==="ready"');
@@ -167,12 +173,16 @@ async function run({app,win,store,dataPath,tray,trayMenu}){
   assert.equal(publicAnswer.citations[0].sourceId,'common:22');
   assert.equal(publicAnswer.answer,publicAnswer.citations[0].text);
   assert.equal(publicAnswer.answerRoute,'公共题库快答');
-  await put('question',mcp.question);await click('ask');
-  await wait("document.getElementById('answer').textContent==="+JSON.stringify(mcp.answer)+" && document.getElementById('answer-kind').textContent==='回答完成'");
-  const mcpRow=store.listHistory(profile.id)[0];
-  assert.equal(mcpRow.answerRoute,'公共题库快答');
-  assert.equal(mcpRow.citations[0].sourceId,'common:'+mcp.id);
-  assert.ok(mcpRow.citations[0].title.includes(mcp.source));
+  const checkedSources=[];
+  for(const entry of [mcp,harness,kvCache]){
+    await put('question',entry.question);await click('ask');
+    await wait("document.getElementById('answer').textContent==="+JSON.stringify(entry.answer)+" && document.getElementById('answer-kind').textContent==='回答完成'");
+    const row=store.listHistory(profile.id)[0];
+    assert.equal(row.answerRoute,'公共题库快答');
+    assert.equal(row.citations[0].sourceId,'common:'+entry.id);
+    assert.ok(row.citations[0].title.includes(entry.source));
+    checkedSources.push(row.citations[0].sourceId);
+  }
   await evaluate("document.getElementById('question').value='请你自我介绍一下'");await click('ask');
   await wait("document.getElementById('answer-project').textContent.includes('个人资料待补') && document.getElementById('answer-kind').textContent==='回答完成'");
   assert.equal(store.listHistory(profile.id)[0].citations.length,0);
@@ -193,7 +203,7 @@ async function run({app,win,store,dataPath,tray,trayMenu}){
   assert.equal(store.listQA(profile.id).length,beforeDraft,'Saving from history must start as an editable draft');
   const studentChecks={resumeFileImported:true,selectedExcerptDraft:true,confirmedCardSaved:true,
     pastePreviewReadOnly:true,duplicateSkipped:true,conflictKeptOriginal:true,offlineTrialNoHistory:true,reviewedAliasFastAnswer:true,
-    historyDraftPreservedProject:true,publicQuestionsListed:publicEntries.length,publicQuestionFilter:true,publicMcpCitation:mcpRow.citations[0].sourceId,
+    historyDraftPreservedProject:true,publicQuestionsListed:publicEntries.length,publicQuestionFilter:true,publicMcpCitation:checkedSources[0],publicSourceCitations:checkedSources,
     localAnswerAndCitation:publicAnswer.citations[0].sourceId,missingPersonalEvidence:true};
   const result={passed:true,scope:'Packaged desktop controls and SQLite, synthetic resume selected in place of the native file picker, offline',studentChecks,trayCheck:{clickRestores:true,menuRestores:true,manualSessionPaused:true,answerPreserved:true},projectChoice:{project,singleQuestion:true,exclusiveCitation:true},...runtime,integrity,electron:process.versions.electron,node:process.versions.node,testDataPath:dataPath};
   fs.mkdirSync(path.dirname(output),{recursive:true});fs.writeFileSync(output,JSON.stringify(result,null,2));exit.click();return result;

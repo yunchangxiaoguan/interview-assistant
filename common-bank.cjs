@@ -122,8 +122,9 @@ for (const entry of entries) {
     if (question !== entry.question) aliases.push(question);
   }
   entry.aliases = aliases;
-  // A worked example's assumptions and numbers belong only to its registered prompts.
-  if (exactCase) continue;
+  // Selected reference answers are available for their registered prompts. Worked
+  // examples additionally preserve punctuation that can change the input data.
+  if (exactCase || entry.match === 'preset') continue;
   const prompts=[entry.question,...entry.aliases,subjectTerms[entry.id]].join(' ');
   const terms=searchTerms(prompts+' '+entry.answer);
   for(const term of terms)documentFrequency.set(term,(documentFrequency.get(term)||0)+1);
