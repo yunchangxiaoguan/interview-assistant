@@ -96,6 +96,19 @@ async function run({app,win,store,dataPath,tray,trayMenu}){
   await put('trial-question',bulkQuestion);
   await click('trial-submit');
   await wait("document.getElementById('trial-result').textContent.includes('逐条对照索引记录')");
+  await put('condition-project','对账工具');
+  await put('trial-question','请讲讲你在对账工具项目负责什么。');
+  await click('trial-submit');
+  await wait("document.querySelector('#trial-result .citations')?.textContent.includes('核对出入库流水')");
+  const switched='先不谈对账工具项目，数据库索引有什么用？';
+  await put('trial-question',switched);
+  await click('trial-submit');
+  await wait("document.querySelector('#trial-result strong')?.textContent==="+JSON.stringify(switched));
+  assert.equal(await evaluate("document.getElementById('condition-project').value"),'');
+  assert.doesNotMatch(await evaluate("document.getElementById('trial-result').textContent"),/核对出入库流水/);
+  await put('trial-question',require('./common-bank.cjs').entries.find(e=>e.id===22).question);
+  await click('trial-submit');
+  await wait("document.querySelector('#trial-result .muted')?.textContent.includes('公共题库快答')");
   assert.equal(store.listHistory(owner).length,0,'Local trial must leave meeting history empty');
   const alternate='样例甲要怎样核验？';
   await click('trial-new-topic');
@@ -204,7 +217,7 @@ async function run({app,win,store,dataPath,tray,trayMenu}){
   const studentChecks={resumeFileImported:true,selectedExcerptDraft:true,confirmedCardSaved:true,
     pastePreviewReadOnly:true,duplicateSkipped:true,conflictKeptOriginal:true,offlineTrialNoHistory:true,reviewedAliasFastAnswer:true,
     historyDraftPreservedProject:true,publicQuestionsListed:publicEntries.length,publicQuestionFilter:true,publicMcpCitation:checkedSources[0],publicSourceCitations:checkedSources,
-    localAnswerAndCitation:publicAnswer.citations[0].sourceId,missingPersonalEvidence:true};
+    localAnswerAndCitation:publicAnswer.citations[0].sourceId,missingPersonalEvidence:true,trialTopicSwitch:true};
   const result={passed:true,scope:'Packaged desktop controls and SQLite, synthetic resume selected in place of the native file picker, offline',studentChecks,trayCheck:{clickRestores:true,menuRestores:true,manualSessionPaused:true,answerPreserved:true},projectChoice:{project,singleQuestion:true,exclusiveCitation:true},...runtime,integrity,electron:process.versions.electron,node:process.versions.node,testDataPath:dataPath};
   fs.mkdirSync(path.dirname(output),{recursive:true});fs.writeFileSync(output,JSON.stringify(result,null,2));exit.click();return result;
  }catch(error){fs.mkdirSync(path.dirname(output),{recursive:true});fs.writeFileSync(output,JSON.stringify({passed:false,error:error.message},null,2));app.exit(1);throw error;}

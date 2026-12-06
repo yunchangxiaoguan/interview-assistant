@@ -35,3 +35,46 @@ test('environment credentials stay on their provider host and saved keys are enc
  s.save({baseURL:'https://another.example',model:'test'});assert.equal(s.secrets().apiKey,'');
  }finally{for(const[k,v]of [['DEEPSEEK_API_KEY',original.deepseek],['DASHSCOPE_API_KEY',original.dash],['DASHSCOPE_BASE_URL',original.base]]){if(v===undefined)delete process.env[k];else process.env[k]=v;}fs.rmSync(dir,{recursive:true,force:true});}
 });
+test('source inventory describes only material actually attached and keeps general evidence separate from personal measurements',()=>{
+ const items=[
+   {sourceId:'common:4',title:'扫描 PDF 何时需要 OCR',text:'检查当前页文字层。'},
+   {sourceId:'qa-1',kind:'qa',title:'本人技术笔记',text:'抽查图片页。'},
+   {sourceId:'doc-1',kind:'document',title:'已确认项目卡 1：档案',text:'未测准确率。'},
+ ];
+ const prompt=buildMessages({question:'实际准确率是多少？',items});
+ assert.match(prompt[0].content,/只指出缺少哪个事实/);
+ assert.match(prompt[1].content,/共 3 条（公共题库 1 条、本人问答 1 条、人物文档 1 条）/);
+ assert.match(prompt[1].content,/\[3\] 已确认项目卡 1：档案\n来源类型：人物文档/);
+ const clipped=buildMessages({question:'如何检查？',items:[...Array(5).fill(items[0]),items[2]]});
+ assert.match(clipped[1].content,/共 5 条（公共题库 5 条）/);assert.doesNotMatch(clipped[1].content,/已确认项目卡/);
+ assert.match(buildMessages({question:'新题'})[1].content,/实际附带材料共 0 条/);
+});
+test('completed SSE answer flags an outright source contradiction without rewriting text or treating missing project facts as a contradiction',async()=>{
+ const {hasSourceContradiction}=require('./providers.cjs');
+ const publicItem={sourceId:'common:4',title:'何时需要 OCR',text:'检查当前页的文字层。'};
+ const card={sourceId:'demo',kind:'document',title:'已确认项目卡 1：档案',text:'本人维护文档解析，未测准确率。'};
+ const cases=[
+  {chunks:['扫描页先核对文字层。\n\n这里没有可引用的个人项目','或题库来源，以上是一般处理方法。'],items:[publicItem],bad:true},
+  {chunks:['目前没有可引用的来源','证明本项目的准确率。'],items:[card],bad:false},
+  {chunks:['该项目有材料，但没有记录本人负责链路的准确率。','这个数需要本人补充。'],items:[card],bad:false},
+  {chunks:['公共题库给出了评测方法。没有可引用的个人项目来源。'],items:[publicItem],bad:false},
+  {chunks:['这里没有可引用的题库来源。'],items:[card],bad:false},
+  {chunks:['目前没有任何参考材料。'],items:[card],bad:true},
+  {chunks:['这里没有可引用的个人项目或题库来源。'],items:[],bad:false},
+  {chunks:['这里没有可引用的题库来源。'],items:[...Array(5).fill(card),publicItem],bad:false},
+  {chunks:['[1] 材料[1]为通用技术知识。'],items:[],bad:true},
+  {chunks:['请参见[3]。'],items:[card],bad:true},
+  {chunks:['根据[1]可知未测准确率。'],items:[card],bad:false},
+  {chunks:['第二个元素是数组中的 arr[1]，示例为 `材料[1]`。'],items:[],bad:false},
+ ];
+ for(const c of cases){
+   const packets=c.chunks.map(content=>'data: '+JSON.stringify({choices:[{delta:{content}}]})+'\n\n');
+   const chunks=[];
+   const text=await streamAnswer({model:'test',apiKey:'fixture',messages:buildMessages({question:'如何核对？',items:c.items}),
+     onText:s=>chunks.push(s),fetchFn:async()=>new Response(new ReadableStream({start(writer){
+       for(const p of [...packets,'data: [DONE]\n'])writer.enqueue(Buffer.from(p));writer.close();
+     }}))});
+   assert.equal(text,c.chunks.join(''));assert.deepEqual(chunks,c.chunks);
+   assert.equal(hasSourceContradiction(text,c.items),c.bad,text);
+ }
+});

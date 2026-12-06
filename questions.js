@@ -5,22 +5,42 @@ const exampleRequest = /^举(?:一个|个|一些|几个|些)([^，,。！？!?]{
 const introduction = /^(?:做(?:个|一个)?(?:简单的)?自我介绍|自我介绍(?:一下|下|吧|$))/;
 // Remove only complete conversational openers; a technical question mentioning audio is still a question.
 const opener = /^(?:你好|您好|(?:好的|好嘞|嗯|好|对|是的|行|哦|呃)+(?:啊|呀)?|喂|(?:现在)?(?:(?:你|您)(?:这边|那边)?)?(?:现在)?(?:能不能|能|可以)(?:听到|听见|听清楚|听清)(?:我(?:这边)?(?:的声音|说话)?|声音)?(?:了)?(?:吗|么|嘛)?)(?:[，,。？！?!、；;\s]+|$)/u;
+const deviceCheck = /^(?:(?:那|现在)[，,\s]*)?(?:(?:我|你|您)(?:这边|那边)?(?:的)?|这边|那边|这里|那儿)?\s*(?:(?:麦克风|话筒|耳机|音频|声音)(?:(?:有|有没有|没有)(?:声音|回声|回音)|正常|清楚|清晰)|(?:有|有没有|没有)(?:回声|回音|声音))(?:了)?(?:吗|么|嘛)?(?:[，,。？！?!、；;\s]+|$)/u;
 function withoutChatter(text) {
   let rest = text;
-  while (opener.test(rest)) rest = rest.replace(opener, '');
+  for (;;) {
+    const next = rest.replace(opener, '').replace(deviceCheck, '');
+    if (next === rest) break;
+    rest = next;
+  }
   // A complete "什么？" on its own is conversational noise.
   return /^什么[。？！?!\s]*$/.test(rest) ? '' : rest;
 }
 const personalStatement = /^(?:我(?:们)?|本人|咱们)|^(?:I|we)\s+(?:am|are|was|were|have|used|know|think|worked|implemented)\b/i;
 const reportedLead = /^(?:(?:上次|刚才|之前|当时|刚刚|昨天|有个|有位|这个|那个|有的)*(?:面试官|老师|同学|学生|候选人|对方|他|她|别人)(?:刚才|之前|当时|会|曾经|可能|经常|还|又|也)*(?:问|说|提到|让|要求|叫)|[你您](?:刚才|刚刚|当时)(?:说|问|让)|(?:题目|问题|原话|例句)(?:是|里说))/;
 const negativeLead = /^(?:暂时)?(?:不用|不必|不需要|无需|不要|别|没让|没有让|不是让|不是要|不想让|不)(?:再|你|您|去|给我|详细|具体|展开|先)*(?:讲|说|聊|谈|介绍|举|解释|分析|比较|描述|分享|回答|补充|[，,：:]|$)/;
+const answerStop = /^(?:(?:那|这个|这(?:个问题|道题|一题|题)|刚才(?:的问题|那道题))[，,、\s]*)?(?:请\s*)?(?:你|您)?(?:暂时|先)?(?:不用|不必|不需要|无需|不要|别)(?:再|先)?(?:回答|作答|答)(?:这个问题|这道题|这题|这一题|刚才的问题|刚才那道题)?(?:了|吧)?(?:[，,。？！?!、；;：:\s]|$)/u;
+const exampleAside = /[，,。；;]\s*(?:我(?:刚才)?|这(?:句|句话|个)?|刚才那个)?(?:只|仅)是(?:在)?(?:举例|举个例子|(?:个|一个)?例子|做个示范)(?:而已)?[。？！?!…\s]*$/u;
+const briefInstruction = /^(?:只|直接|重点)?[讲说谈聊](?:实际|具体)?(?:实现|做法|流程|步骤|设计|方案|代码|结果|原因|用法|场景|细节|效果|思路)/u;
 const followup = /^(?:(?:具体|详细|深入)(?:一点|一些|点|些|讲讲|说说|解释)?|展开|补充(?:一下|一点)?)$/;
 const topicPhrase = /^(?:(?:[你您](?:们)?对|关于|对于|至于|把).+|[\w+#.-]+|.{1,60}(?:这(?:一)?(?:块|点|部分|方面)|的(?:理解|看法|认识)|这个(?:话题|问题|项目|方案)))$/i;
 const unfinishedLead = /(?:说的是|问的是|的意思是|知道|(?:讲|说|解释)(?:一?下)?|问我?|让我?|要求我|不需要|不用|不要|别|我(?:们)?(?:先|来|再|可以)?)$/;
-const topicChange = /^(?:(?:那|我们|现在)\s*)?(?:换(?:个|一个|一下)?(?:话题|问题|题目)|下(?:一)?(?:个问题|道题)|换一题)[，,。；;：:\s]*/;
+const topicChange = /^(?:(?:那|我们|现在)\s*)?(?:换(?:个|一个|一下)?(?:话题|问题|题目)|下(?:一)?(?:个问题|道题|题)|换一题)[，,。；;：:\s]*/;
 const correctionLead = /^(?:不对[，,。\s]*|等一下[，,。\s]+)?(?:我(?:是)?(?:问的是|想问的是|说的是)|我的意思是|(?:刚才|上一题)[^，,。]{0,10}(?:问错了|说错了|改成)|不对[，,。\s]+|(?:不是问|我不是问|改问|改成))/;
 const constraintLead = /^(?:再?补充(?:一(?:个|点))?(?:条件|限制)|再加(?:一(?:个|条))?(?:条件|限制)|还有一(?:个|条)(?:条件|限制)|[在于][^。！？!?]{1,65}情况下|(?:以及|并且|另外还要|顺便也说说))/;
 const linkedSubquestion = /^(?:为什么(?:要)?(?:用|选)(?:这个|这种|该)|(?:怎么|如何)(?:证明|验证)[^。！？!?]{0,28}(?:比另一个|这个|这种|该方案))/;
+const dependentPrompt = /^(?:以及|还有|并且|同时|顺便|然后|接着|再|举(?:个|一个|几个)|但是|不过|如果|假(?:如|设)|[这那](?:样|种|个|项|条|时)|它|刚才|上述|上(?:一题|一步|面)|(?:具体)?(?:该|要|应该)?(?:怎么|怎样|如何)|为什么|为何)/u;
+const hangingCondition = /(?:^|[，,])\s*(?:先)?(?:如果|假设|假如)[^，,。？！!?；;]+$/u;
+
+// A canceled example only resumes at an explicit switch to a new question.
+function afterAnswerStop(text) {
+  if (!answerStop.test(text)) return null;
+  for (const divider of text.matchAll(/[，,。？！?!；;]\s*/gu)) {
+    const rest = text.slice(divider.index + divider[0].length);
+    if (topicChange.test(rest)) return rest;
+  }
+  return '';
+}
 const reactWord = /\breact\b/gi;
 const hasReactWord = /\breact\b/i;
 const reactChoices = ['Agent 的 ReAct', '前端 React'];
@@ -121,6 +141,8 @@ function recognitionParts(entries) {
     // Keep that scope instead of independently classifying the quoted command.
     if (prev && (incompleteTail(stem) || unfinishedLead.test(stem))) {
       parts[parts.length - 1] = spokenForm(stem + ' ' + next);
+    } else if (prev && negativeLead.test(requestBody(stem)) && briefInstruction.test(requestBody(next))) {
+      parts[parts.length - 1] = stem + '，' + next;
     } else if (prev && exampleRequest.test(requestBody(stem)) && personalStatement.test(next)) {
       parts[parts.length - 1] = stem + '，' + next;
     } else if (prev && /[，,：:]$/.test(prev)) {
@@ -151,8 +173,10 @@ function spokenRequest(clause, hasTopic) {
 }
 
 export function isQuestion(text, hasRecentQuestion = false) {
-  const reading = spokenForm(text).replace(/“[^”]*”|「[^」]*」|"[^"\n]*"/g,
+  const unquoted = spokenForm(text).replace(/“[^”]*”|「[^」]*」|"[^"\n]*"/g,
     quote => /[。！？!?][”」"]$/.test(quote) ? '引文。' : '引文');
+  const reading = (afterAnswerStop(unquoted) ?? unquoted).replace(topicChange, '');
+  if (exampleAside.test(reading)) return false;
   return reading.split(/[。！!；;\n]+/).some(part => {
     const sentence = withoutChatter(part.trim());
     if (!sentence || incompleteTail(sentence)) return false;
@@ -169,6 +193,7 @@ export function isQuestion(text, hasRecentQuestion = false) {
         skipNext = unfinishedLead.test(lead);
         continue;
       }
+      if (i > 0 && negativeLead.test(requestBody(clauses[i - 1])) && briefInstruction.test(requestBody(clause))) return true;
       const result = spokenRequest(clause, hasRecentQuestion || (i > 0 && topicPhrase.test(clauses[i - 1])));
       if (result !== null) { if (result) return true; continue; }
       if (interrogative.test(clause)) {
@@ -180,6 +205,12 @@ export function isQuestion(text, hasRecentQuestion = false) {
     }
     return false;
   });
+}
+
+function startsIndependentQuestion(text) {
+  const body = requestBody(text);
+  return !dependentPrompt.test(text) && !dependentPrompt.test(body) && !correctionLead.test(text) && !constraintLead.test(text) &&
+    !linkedSubquestion.test(text) && isQuestion(text);
 }
 
 export class QuestionCollector {
@@ -194,16 +225,20 @@ export class QuestionCollector {
     this.segments = new Map(); this.pending = new Map();
     this.pendingSince = null; this.lastSubmittedAt = null; this.lastTurn = null;
   }
-  _discardPending() {
-    // Drop the whole group: trimming its beginning could remove a negation.
-    for (const entry of this.pending.values()) { entry.discarded = true; entry.text = ''; }
-    this.pending.clear(); this.pendingSince = null;
+  _discardPending(entries = this.pending) {
+    // Drop whole groups: trimming their beginnings could remove a negation.
+    for (const [id, entry] of entries) {
+      entry.discarded = true; entry.text = ''; this.pending.delete(id);
+    }
+    this.pendingSince = this.pending.values().next().value?.receivedAt ?? null;
   }
   _expire(now) {
     if (this.pendingSince !== null && now - this.pendingSince >= this.ttlMs) this._discardPending();
   }
   startsNewTopic(t) {
-    return t?.source === 'system' && typeof t.text === 'string' && !this.segments.has(t.segmentId) && topicChange.test(withoutChatter(t.text));
+    const prior = this.segments.get(t?.segmentId);
+    return t?.source === 'system' && typeof t.text === 'string' && !prior?.submitted &&
+      !topicChange.test(prior?.text ?? '') && topicChange.test(withoutChatter(t.text));
   }
   discardIncomplete() { this._discardPending(); }
   chooseTerm(id, revision, choice) {
@@ -219,7 +254,21 @@ export class QuestionCollector {
       || typeof t.text !== 'string' || !t.text.trim()) return {};
     const key = t.segmentId, old = this.segments.get(key), text = t.text.trim();
     if (old && (t.revision <= old.revision || old.discarded || (old.final && !t.isFinal))) return {};
-    const content = t.isFinal ? withoutChatter(text) : text;
+    const confirmedText = t.isFinal ? withoutChatter(text) : text;
+    const restart = t.isFinal ? afterAnswerStop(confirmedText) : null;
+    const content = restart ?? (t.isFinal && exampleAside.test(confirmedText) ? '' : confirmedText);
+    if (!old?.submitted && restart !== null) {
+      this._discardPending();
+    } else if (this.startsNewTopic(t) && this.pending.size) {
+      const waiting = this._turnEntries([...this.pending].filter(([id]) => id !== key)).map(([, entry]) => entry);
+      const recent = this.lastSubmittedAt !== null && now - this.lastSubmittedAt < this.followupTtlMs;
+      const first = waiting[0];
+      const update = recent && first && (first.revises || correctionLead.test(first.text) ||
+        constraintLead.test(first.text) || linkedSubquestion.test(first.text));
+      if (this._waitMs(waiting, now) === null || (!update && !recognitionParts(waiting).some(part => isQuestion(part, recent)))) {
+        this._discardPending();
+      }
+    }
     let revises = old?.revises, correction = false;
     if (old?.submitted) {
       if (text.length > this.maxChars) { old.revision = t.revision; return { correction: true, discarded: true, reason: 'limit' }; }
@@ -242,17 +291,38 @@ export class QuestionCollector {
     while (this.segments.size > this.maxHistory) this.segments.delete(this.segments.keys().next().value);
     return { pending: this.pending.size > 0, ...(correction && { correction: true }) };
   }
-  waitMs(now = this.now()) {
-    const entries = [...this.pending.values()];
+  _turnEntries(entries = [...this.pending]) {
+    for (let index = 1; index < entries.length; index++) {
+      const previous = entries[index - 1][1], next = entries[index][1];
+      if (!previous.final) break;
+      const explicit = topicChange.test(next.text);
+      if (!explicit && (!next.final || next.revises)) continue;
+      if (!explicit) {
+        const rest = entries.slice(index).map(([, entry]) => entry);
+        const partial = rest.findIndex(entry => !entry.final);
+        const following = recognitionParts(partial < 0 ? rest : rest.slice(0, partial))[0];
+        if (!startsIndependentQuestion(following)) continue;
+      }
+      const prefix = entries.slice(0, index);
+      const parts = recognitionParts(prefix.map(([, entry]) => entry));
+      if (!incompleteTail(parts.at(-1)) && (explicit || !hangingCondition.test(parts.at(-1)) && parts.some(part => isQuestion(part)))) return prefix;
+    }
+    return entries;
+  }
+  _waitMs(entries, now) {
     if (!entries.length || entries.some(entry => !entry.final) || incompleteTail(recognitionParts(entries).at(-1))) return null;
     const tail = entries.at(-1).text;
     const delay = /(?:…|\.{2,})\s*$/.test(tail) ? 2200 : /[。？！!?]$/.test(tail) ? 650 : 1050;
     return Math.max(0, delay + Math.max(...entries.map(entry => entry.receivedAt)) - now);
   }
+  waitMs(now = this.now()) {
+    return this._waitMs(this._turnEntries().map(([, entry]) => entry), now);
+  }
   flush(now = this.now(), previous = '') {
     this._expire(now);
-    const incoming = [...this.pending];
-    if (this.waitMs(now) === null) return null;
+    const incoming = this._turnEntries();
+    const entries = incoming.map(([, entry]) => entry);
+    if (this._waitMs(entries, now) === null) return null;
     const text = incoming.map(([, entry]) => entry.text).join(' ');
     const recent = this.lastSubmittedAt !== null && now - this.lastSubmittedAt < this.followupTtlMs;
     const resetTopic = topicChange.test(text);
@@ -270,7 +340,10 @@ export class QuestionCollector {
       (gap <= 8000 && (correctionLead.test(text) || constraintLead.test(text))) ||
       (gap <= 2500 && linkedSubquestion.test(text)));
     const hasContext = !resetTopic && (recent || !!previous);
-    if (!revises && !recognitionParts(this.pending.values()).some(part => isQuestion(part.replace(topicChange, ''), hasContext))) return null;
+    if (!revises && !recognitionParts(entries).some(part => isQuestion(part, hasContext))) {
+      if (incoming.length < this.pending.size) this._discardPending(incoming);
+      return null;
+    }
     const merged = new Map(revises ? last.segments.map(({ segmentId, ...entry }) => [segmentId, entry]) : []);
     for (const [id, entry] of incoming) merged.set(id, entry);
     const segments = [...merged].map(([segmentId, entry]) => ({ ...entry, segmentId }));
@@ -284,8 +357,11 @@ export class QuestionCollector {
     const id = revises ? last.id : incoming[0][0];
     this.lastTurn = { id, revision: revises ? last.revision + 1 : 1, question, choices, resetTopic: resetTopic || !!(revises && last.resetTopic),
       choice: revisedChoice, segments };
-    for (const entry of this.pending.values()) { entry.submitted = true; entry.turnId = id; }
-    this.pending.clear(); this.pendingSince = null; this.lastSubmittedAt = now;
+    for (const [key, entry] of incoming) {
+      entry.submitted = true; entry.turnId = id; this.pending.delete(key);
+    }
+    this.pendingSince = this.pending.values().next().value?.receivedAt ?? null;
+    this.lastSubmittedAt = now;
     return question;
   }
 }

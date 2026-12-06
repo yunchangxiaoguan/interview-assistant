@@ -78,24 +78,27 @@ function replay(QuestionCollector, item) {
     turns.set(turn.id, turn);
     submissions.push({ atMs: nextFlush, id: turn.id, revision: turn.revision, question, choices: turn.choices ?? null });
   }
+  function flushDue(until) {
+    while (nextFlush !== null && nextFlush <= until) {
+      const before = collector.pending?.size;
+      flush();
+      const delay = collector.pending?.size < before ? collector.waitMs?.(nextFlush) ?? null : null;
+      nextFlush = delay === null ? null : nextFlush + delay;
+    }
+  }
   for (const [index, event] of item.timeline.entries()) {
     now += event.gapMs ?? (index ? dataset.replay.defaultGapMs : 0);
-    if (nextFlush !== null && nextFlush <= now) { flush(); nextFlush = null; }
+    flushDue(now);
     const transcript = {
       text: event.text, source: event.source === 'microphone' ? 'mic' : event.source ?? 'system',
       segmentId: String(event.segment ?? index + 1), revision: event.revision ?? 1, isFinal: event.isFinal ?? true
     };
-    if (collector.startsNewTopic?.(transcript)) {
-      if (nextFlush !== null) flush();
-      collector.discardIncomplete();
-      nextFlush = null;
-    }
     const {pending} = collector.accept(transcript, now, {reviseSubmitted: true});
-    if (!pending) continue;
+    if (pending === undefined) continue;
     const delay = collector.waitMs ? collector.waitMs(now) : dataset.replay.debounceMs;
     nextFlush = delay === null ? null : now + delay;
   }
-  if (nextFlush !== null) flush();
+  flushDue(Infinity);
   return { finalTurns: [...turns.values()], submissions, finalEventMs: now };
 }
 

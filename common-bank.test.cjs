@@ -225,9 +225,13 @@ test('public retrieval needs the topic of the passage as well as overlapping wor
   for (const question of [
     'Memcached 的过期策略怎样排查？',
     '多租户的 CUDA kernel 怎么统计首 token 的显存？',
-    '工具超时、限频和参数错误应该分别怎么重试？',
     'LangGraph 中途断开，检查点是怎么持久化到数据库的？'
   ]) assert.equal(chooseAnswer(question, empty).route, '模型生成', question);
+  // The newly indexed dependency-failure passage distinguishes retryable
+  // timeouts and rate limits from permanent argument errors.
+  const transient = chooseAnswer('工具超时、限频和参数错误应该分别怎么重试？', empty);
+  assert.equal(transient.route,'参考公共题库生成');
+  assert.ok(transient.items.some(item=>item.sourceId==='common:291'));
   for (const [question, unrelatedId] of [
     ['MCP 和 TCP 的区别是什么？', 26],
     ['训练一个中文意图分类器，交叉熵怎样计算？', 26],
@@ -245,6 +249,47 @@ test('project card suggestions copy source boundaries and never add outcomes',as
   assert.match(result[1].title,/1：库存工具$/);
   assert.doesNotMatch(result[1].text,/排班/);
   assert.equal(result[2].text,'第二个项目：客服台，维护排班。');
+});
+test('ordinary technical references distinguish cache layers and framework responsibilities',()=>{
+  for(const [question,expected] of [
+    ['数据库先提交修改，再清 Redis 缓存，依然可能出现旧值吗？',275],
+    ['推理时使用 KV Cache 有什么作用，为什么占显存？',293],
+    ['更新了知识库权限，之前缓存的生成结果如何避免再次被读取？',316],
+    ['助手机器人的 Harness 到底负责哪些事？',234],
+    ['相同向量维度的模型迁移要不要重建索引、怎么回滚？',347]
+  ]){
+    const result=chooseAnswer(question,empty);
+    assert.ok(result.items.some(item=>item.sourceId==='common:'+expected),question);
+  }
+});
+test('new offline definitions require the complete technical intent and no extra constraints',()=>{
+  for(const [question,id] of [
+    ['Agent Harness 都负责哪些事？',234],
+    ['普通 LoRA 与 QLoRA 的量化对象有啥差别？',283],
+    ['KV Cache 为啥会占用显存，又怎么加速解码？',293]
+  ])assert.equal(findCommonAnswer(question)?.id,id,question);
+  for(const question of [
+    'Agent Harness 用什么模型？','Agent Harness 都负责哪些事，用 Python 写个例子？',
+    'QLoRA 量化哪些权重，还能用在视觉分类头上吗？','QLoRA 和 LoRA 都量化权重。',
+    '在 8GB 显存上怎么选择 LoRA 的 r 和 alpha？','KV Cache 不开的时候怎么加速？',
+    'KV Cache 如何分配给三个租户？'
+  ])assert.equal(findCommonAnswer(question),null,question);
+  for(const question of ['Redis 主从切换时 MySQL 的事务锁怎样处理？','数组里第 K 大的元素怎么找？']){
+    const result=chooseAnswer(question,empty);
+    assert.equal(result.decision,'none',question);
+  }
+  for(const [question,excluded] of [
+    ['Agent Harness 和 LangGraph 在状态与节点管理以外有什么区别？',[52]],
+    ['知识库助手照着失效的资料回答，怎么同时判断答案忠实度和事实正确性？',[44,242]]
+  ]){
+    const evidence=chooseAnswer(question,empty).items.map(item=>Number(item.sourceId.split(':')[1]));
+    assert.ok(evidence.length>0,question);
+    assert.ok(excluded.every(id=>!evidence.includes(id)),question);
+  }
+  const changedCounts='退款分类实际有十条，预测有六条，其中四条命中。召回率怎么算？';
+  const scoped=chooseAnswer(changedCounts,empty);
+  assert.notEqual(scoped.decision,'direct');
+  assert.ok(!scoped.items.some(item=>['common:63','common:170','common:264'].includes(item.sourceId)));
 });
 test('short first-person resume text can be spoken directly; sensitive fields and follow-up limits stay out',()=>{
   const sample={...empty,decision:'retrieve',personalIntent:'introduction',plainIntroduction:true,items:[{scoreKind:'personal_source',title:'我的简历',text:'我是应届生，做过数据清洗，负责核对重复记录。'}]};

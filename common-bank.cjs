@@ -2,6 +2,7 @@
 const entries = require('./common-bank.json').map(entry => ({
   ...entry, source: entry.source ?? ('110 题高频重点版第 ' + entry.id + ' 题')
 }));
+const spokenForms = new Map();
 const byQuestion = new Map(), byExactCase = new Map(), bySource = new Map();
 const revision = 1;
 // Index only public material once when the app opens. Synonyms help find evidence;
@@ -41,7 +42,62 @@ function searchTerms(text) {
   }
   return words;
 }
+// These strict lookup entries are standalone technical explanations. They can
+// support generation as evidence, but their registered wording is still the
+// only way to quote them directly. Numerical exercises stay out of the index.
+const standaloneReferences = new Set([342,343,344,345,346,347,348]);
 const indexed = [], documentFrequency = new Map();
+const preciseTopics=['事务锁','隔离级别','主从切换','主从复制','淘汰策略','过期策略','落库实现','达标线'];
+const technicalAliases = [
+  [/mysql|postgresql|主库|主数据/giu,'数据库'], [/redis\s*(?:对应)?(?:的)?键/giu,'redis缓存键'],
+  [/删(?:除)?(?:对应的)?(?:缓存)?键|删缓存|删除缓存|清缓存/gu,'失效缓存'],
+  [/副本|cache\b/giu,'缓存'],
+  [/关联键|映射键/gu,'对应键'], [/顾客/gu,'客户'], [/左连接|左联接|left\s*join/giu,'左连接'],
+  [/内连接|内联接|inner\s*join/giu,'内连接'],
+  [/显卡|gpu/giu,'显卡'], [/显存不足|爆显存|oom/giu,'显存不足'],
+  [/切过去|流量切换|切流/gu,'切换'], [/生成结果|生成缓存|回答缓存|答案缓存|缓存答案|旧答案/gu,'生成缓存'],
+  [/没搜对|没搜到|没找着|没进.{0,4}名单/gu,'漏召回'], [/忠实度|忠实/gu,'忠实度'],
+  [/正确性|算正确|事实正确/gu,'正确性'], [/写错|错了|读错|错字/gu,'错误'],
+  [/核实|核验|核对/gu,'核验'], [/文字识别|识别结果/gu,'识别'],
+  [/供应商|厂商/gu,'供应商'], [/收口|统一接口|抽象接口/gu,'适配'],
+  [/图上|原图|图片|图中/gu,'图片'], [/转写|原话|录音/gu,'录音'],
+  [/语义向量|文本向量|向量模型|embedding/giu,'embedding'],
+  [/数据库客户端|数据库连接/gu,'数据库连接'], [/检查点|存档/gu,'检查点'],
+  [/审批|审核/gu,'审批'], [/过时|过期/gu,'过期'], [/密钥|换钥/gu,'密钥'],
+  [/老价格|旧价格|老值|旧值|老数据|旧数据|陈旧/gu,'旧数据'], [/限流|限频/gu,'限流'],
+  [/第几个|第几名|名次|排名/gu,'排名'], [/达标线|验收线/gu,'达标线'],
+  [/块大小|块长|段落多长|块长度/gu,'块长度'], [/重复的字|重叠量|重复一段/gu,'重叠'],
+  [/词项检索|按字搜|关键词|精确词/gu,'关键词'], [/换个说法|同义|改述/gu,'同义'],
+  [/输入长度|上下文长度/gu,'上下文长度'], [/成一批|组批|批处理|批大小/gu,'组批'],
+  [/掉电|重启|重新启动/gu,'重启'], [/规则接住|规则命中|命中规则/gu,'规则命中'],
+  [/退货|退款/gu,'退款'],
+  [/图上的(?:某个)?角落|图中位置|图片区域|原图区域/gu,'图片区域'],
+  [/对着图|回到原图/gu,'原图'], [/怎么引|证据引用/gu,'引用'],
+  [/搜索名单|搜索榜单|检索排名/gu,'检索排名'], [/名次合|排名合|按排名合|按排名融合/gu,'rrf'],
+  [/乘权重再加|分数加权|加权分数|原始分数加权/gu,'加权融合'],
+  [/找回来|找回|搜回来/gu,'召回'], [/排第.{1,2}还是第.{1,2}|排序位置/gu,'排序位置'],
+  [/拦在.{0,5}库外|挡在.{0,5}库外|入库门禁/gu,'入库门禁'],
+  [/金额|关键数字/gu,'关键数字'], [/权限.{0,2}撤销|权限失效/gu,'权限撤销'],
+  [/检查点.{0,3}持久化到数据库|持久化到数据库/gu,'落库实现'],
+  [/参数错误|参数不合法|参数非法/gu,'参数非法'], [/两件事|多个诉求|多意图|两个意图/gu,'多意图']
+];
+function referenceTerms(text) {
+  let normalized=canonical(text);
+  for(const [pattern,value] of technicalAliases) normalized=normalized.replace(pattern,value);
+  const terms=searchTerms(normalized);
+  // A comparison at a specified cutoff is more specific than a general RAG
+  // evaluation question. This is a retrieval feature, not a numeric answer.
+  const cutoff=/\bhit\s*@\s*(\d+|k)\b/iu.exec(text);
+  if(cutoff && /\brecall\s*@\s*(\d+|k)\b/iu.exec(text)?.[1].toLowerCase()===cutoff[1].toLowerCase()){
+    terms.add('命中与召回同一截断');
+  }
+  // Preserve a few multi-word concepts which Chinese bigrams would otherwise
+  // split apart (e.g. cache invalidation order versus database transactions).
+  if(/数据库/u.test(normalized) && /redis|缓存/u.test(normalized) &&
+    /(?:(?:先|更新|写入|提交|落).{0,12}数据库|数据库.{0,8}(?:先|更新|写入|提交)).{0,22}(?:删|失效|清)/u.test(normalized))terms.add('写库后失效缓存');
+  for(const qualifier of preciseTopics)if(normalized.includes(qualifier))terms.add(qualifier);
+  return terms;
+}
 // Terms from the subject of each source, used only to retrieve passages.
 const subjectTerms = {
   1:'入库 流程 数据准备 在线提问 建索引 检索增强 全链路 文档从导入到问答',
@@ -83,6 +139,8 @@ const retrievalTopics = {
   7:[/分块|拆成(?:小段|小块)|分段/u, /依据|原则|策略|边界|固定|长度|\d+字|段落|如何|怎么|怎样/u],
   19:[/rag|知识库|召回|检索|资料|材料|证据/u, /不可靠|找不到|没(?:有.{0,6}(?:证据|依据|资料|材料)|找到|查到|搜到|召回|依据)|缺(?:少)?(?:证据|依据)|不足|不够|无依据|拒答/u],
   22:[/混合检索|词项检索|关键词通道/u, /混合检索|向量检索|向量通道/u, /混合检索|一(?:起|块)|结合|搭配|互补/u],
+  18:[/权限|鉴权|授权|多租户|部门|访问控制|越权/u],
+  23:[/rrf|倒数排名|排名融合|榜单.{0,8}名次/u],
   25:[/重排/u],
   26:[/编码器|双塔|分开编码|联合编码/u],
   34:[/agent/u, /工作流|固定|路径|步骤|流程|下一步/u],
@@ -94,9 +152,27 @@ const retrievalTopics = {
   57:[/重试|恢复|重放|重跑|宕机|崩溃|中断|断了|重复执行/u, /幂等|防重|重复|副作用|已经.{0,12}(?:执行|发过|成功|扣款)|是否.{0,10}(?:成功|执行)|再(?:扣|发|执行)|结果未知/u],
   61:[/召回|检索/u, /生成|回答/u, /评估|评测|评价|质量|效果|分开/u],
   70:[/流式|首句|首字|首token|首块|第一句话/u, /延迟|耗时|计时|慢|等待|排查/u],
+  238:[/rag|知识库/u,/流程|完整|从.{0,12}(?:文档|知识库|入库)|哪些步骤/u],
+  280:[/微调|prompt|rag/u],
+  336:[/语气|口吻|风格|员工.{0,12}客户/u],
+  343:[/快照|检查点|恢复|langgraph|get_state/u],
+  209:[/agent/u],
+  311:[/限流|限频|配额/u],
+  327:[/离线/u,/线上/u],
+  330:[/检索|搜索|召回/u,/排序|排第|排名|ndcg|map/u],
   113:[/意图|诉求|用户.{0,12}(?:需求|请求|想做|想办|想要)/u]
 };
 
+// Normalize interchangeable speech fillers without dropping constraints,
+// numbers, negation, comparisons or the end of a compound question.
+function spokenKey(text) {
+  return canonical(text).replace(/^(?:那|请教一下|我想请教|能讲讲|你能说说|能说说)/u,'')
+    .replace(/怎样|咋样|咋|如何/gu,'怎么').replace(/为啥|为何/gu,'为什么')
+    .replace(/啥|哪一些/gu,m=>m==='啥'?'什么':'哪些')
+    .replace(/有何区别|有啥区别|有什么差别|有什么不同/gu,'有什么区别')
+    .replace(/(?:能不能|能否)(?:讲讲|说说)/gu,'').replace(/(?:呢|呀|啊)[？?。!！]*$/u,'')
+    .replace(/[，,？?。！!、\s]+/gu,'');
+}
 function questionKey(text) {
   return text.normalize('NFKC').trim().toLowerCase()
     .replace(/^(?:(?:请问(?:一下)?|我想问一下|麻烦问一下)[,，、\s]*)+/u, '')
@@ -122,39 +198,75 @@ for (const entry of entries) {
     if (question !== entry.question) aliases.push(question);
   }
   entry.aliases = aliases;
-  // Selected reference answers are available for their registered prompts. Worked
-  // examples additionally preserve punctuation that can change the input data.
-  if (exactCase || entry.match === 'preset') continue;
-  const prompts=[entry.question,...entry.aliases,subjectTerms[entry.id]].join(' ');
-  const terms=searchTerms(prompts+' '+entry.answer);
+  if(!exactCase) for(const prompt of [entry.question,...aliases]){
+    const form=spokenKey(prompt);
+    if(form) spokenForms.set(form, spokenForms.has(form)&&spokenForms.get(form)!==entry ? null : entry);
+  }
+  if (exactCase && !standaloneReferences.has(entry.id)) continue;
+  const prompts=[entry.question,...entry.aliases,subjectTerms[entry.id]||''].join(' ');
+  const promptTerms=referenceTerms(prompts);
+  const terms=referenceTerms(prompts+' '+entry.answer);
   for(const term of terms)documentFrequency.set(term,(documentFrequency.get(term)||0)+1);
-  indexed.push({entry,terms,questionTerms:searchTerms(prompts)});
+  indexed.push({entry,terms,promptTerms});
 }
+
 function relatedQuestions(question) {
-  const terms=searchTerms(question);
-  const meaningfulWords=[...terms].filter(term=>/^[a-z][a-z0-9_.+-]+$/u.test(term) &&
-    !/^(?:id|url|api|token|rag|agent|json|pdf|http)$/u.test(term));
-  if(meaningfulWords.length && !meaningfulWords.some(term=>documentFrequency.has(term)))return [];
+  const terms=referenceTerms(question);
+  const technical=[...terms].filter(t=>/^[a-z]/u.test(t) && !/^(?:id|url|api|token|rag|agent|json|pdf|http)$/u.test(t));
+  if(technical.some(t=>!documentFrequency.has(t)))return [];
   const subject=canonical(question).replace(/\s+/gu,'');
+  const qualifiers=preciseTopics.filter(term=>terms.has(term));
+  const classifierMetric=/预测|分类|真正例|假正例|假负例/u.test(subject) &&
+    /召回率|精确率|precision|recall/u.test(subject);
   const ranked=[];
-  for(const candidate of indexed){
-    const topic=retrievalTopics[candidate.entry.id];
-    if(topic && !topic.every(anchor=>anchor.test(subject))) continue;
-    let score=0, strong=0, anchors=0;
+  for(const {entry,terms:source,promptTerms} of indexed){
+    const gates=retrievalTopics[entry.id];
+    if(gates&&!gates.every(anchor=>anchor.test(subject)))continue;
+    if(classifierMetric && !/分类|预测|真正例|假正例|假负例/u.test(entry.question+' '+entry.answer))continue;
+    const sameOperation=terms.has('写库后失效缓存') && promptTerms.has('写库后失效缓存');
+    if(technical.length&&!sameOperation&&!technical.some(t=>promptTerms.has(t)))continue;
+    // A question about the storage implementation needs a passage about that
+    // implementation, not a summary which merely mentions durable checkpoints.
+    if(qualifiers.some(term=>!source.has(term)))continue;
+    let score=0, promptScore=0, promptHits=0, distinct=0;
     for(const term of terms){
-      if(!candidate.terms.has(term))continue;
+      if(!source.has(term))continue;
       const frequency=documentFrequency.get(term);
       const weight=Math.log((indexed.length+1)/(frequency+1));
-      const inQuestion=candidate.questionTerms.has(term);
-      score+=weight*(inQuestion?1:0.55);
-      if(frequency<=4&&inQuestion){strong++;if(/^[a-z0-9]/.test(term))anchors++;}
+      if(promptTerms.has(term)){
+        promptHits++;
+        promptScore+=weight;
+        if(frequency<=indexed.length/8)distinct++;
+        score+=weight;
+      }else score+=0.38*weight;
     }
-    if(((strong>=2||anchors>=1)&&score>=5) || (topic && score>=2 && [2,7,19,22,25,57,61].includes(candidate.entry.id))) {
-      ranked.push({entry:candidate.entry,score});
-    }
+    const named=technical.some(t=>t.length>=3&&promptTerms.has(t)&&documentFrequency.get(t)<=10);
+    if((promptHits<2&&!named)||promptScore<3||(!distinct&&!gates))continue;
+    // A long prompt with several aliases accumulates accidental hits more
+    // easily. Discount it gently; retain useful discriminators in short titles.
+    // Reward multiple independent discriminators, including a precise product
+    // or algorithm name; incidental vocabulary in a long answer counts less.
+    score+=distinct*0.9;
+    if(sameOperation)score+=5;
+    if(gates&&gates.length>=2&&distinct)score+=2;
+    score/=1+Math.log1p(promptTerms.size/32)*0.24;
+    ranked.push({entry,score,promptTerms});
   }
-  ranked.sort((a,b)=>b.score-a.score);
-  return ranked.filter(r=>r.score>=ranked[0].score*0.72).slice(0,3).map(r=>r.entry);
+  // When a passage names every technology in a comparison, a passage about
+  // just one of them cannot substitute a different comparison partner.
+  const namedSubjects=technical.filter(term=>term.length>=3);
+  const paired=namedSubjects.length>1?ranked.filter(item=>namedSubjects.every(t=>item.promptTerms.has(t))):[];
+  const candidates=paired.length?paired:ranked;
+  candidates.sort((a,b)=>b.score-a.score||a.entry.id-b.entry.id);
+  if(!candidates.length)return [];
+  const first=candidates[0];
+  const anchors=[...terms].filter(term=>first.promptTerms.has(term));
+  const rarest=Math.min(...anchors.map(term=>documentFrequency.get(term)));
+  const defining=anchors.filter(term=>documentFrequency.get(term)<=rarest*1.5);
+  // Secondary passages must address the same discriminating subject as the
+  // first, not just words like model, answer or state in the same question.
+  return candidates.filter(item=>item===first || (item.score>=first.score*0.82 &&
+    defining.some(term=>item.promptTerms.has(term)))).slice(0,3).map(item=>item.entry);
 }
 // These grammars consume the whole question. A trailing condition, version,
 // negative, personal possessive or an extra subquestion takes the evidence path.
@@ -199,6 +311,28 @@ const spokenIntents = [
   [44,/^(?:模型(?:的)?)?输出(?:已经|刚刚)?(?:通过|过)(?:了)?(?:jsonschema|pydantic)(?:的)?校验(?:就)?(?:能|可以)(?:说明|保证|确认)(?:什么|哪些(?:事|内容|方面))$/u]
 ];
 
+// For a few frequently confused concepts, known subject and intent words
+// must consume the entire utterance. Unlike retrieval, an extra condition,
+// unfamiliar noun or second task cannot be ignored by a high similarity score.
+const spokenScopes = [
+  {id:234, anchors:[/harness/u,/职责|负责|管|作用|为什么.{0,4}(?:要|需要)|是什么|什么是|指什么/u], vocabulary:/agent|harness|智能体|助手|工具|运行时|框架|系统|外围|工程|环境|模型|外壳|这个壳|套个|这层|这一层|能用|实际|大家说|还要|负责|职责|管|事|需要|作用|含义|概念|做个/gu},
+  {id:235, anchors:[/langgraph/u,/harness/u], vocabulary:/langgraph|harness|agent|编排|流程|框架|完整|区别|差别|一样|同一|一个东西|等于|相同|关系|已经|拿|算|有了/gu},
+  {id:23, anchors:[/rrf|倒数排名融合/u,/名次|排名|分数|常数|公式/u], vocabulary:/rrf|倒数排名融合|排名|名次|常数|公式|平滑|分数|得分|通道|融合|靠前|靠后|变大|调大|调小|影响|变化|计算|换算成|换算|算出来|算|里面|里|排第几名|第几名|k/gu},
+  {id:274, anchors:[/redis/u,/数据库|主库/u,/缓存|副本|旧|陈旧|一致/u], vocabulary:/redis|数据库|主库|主数据|缓存|副本|一致性|一致|陈旧|旧数据|老数据|订单|读到|读|写入|写|总|避免|减少|处理|配合|放|更新|保证|不一致/gu},
+  {id:282, anchors:[/lora/u,/低秩|矩阵|(?:^|[^a-z])r(?:[^a-z]|$)|alpha/u], vocabulary:/lora|alpha|rank|低秩|矩阵|秩|小|微调|基础|模型|权重|冻结|参数|适配器|训练|学习|学|控制|容量|缩放|原理|含义|作用|影响|表现|只|调整|调|两个|一个|还能|改|做|r/gu},
+  {id:283, anchors:[/qlora/u,/量化|显存|区别|差别|普通lora/u], vocabulary:/qlora|lora|普通|量化|显存|内存|较紧|比较紧|紧张|节省|省|区别|差别|差异|微调|底座|基座|模型|训练|对象|谁|参数|权重|比|又/gu},
+  {id:293, anchors:[/kv\s*(?:cache|缓存)/u,/显存|解码|加速|计算/u], vocabulary:/kv|cache|缓存|推理|生成|解码|显存|内存|占用|消耗|占|吃|加速|节省|省下|重复|计算|历史|词元|位置|长度|对话|多聊|一段话|它|每|越|哪一步|存的|存|储/gu}
+];
+const speechGlue=/为什么|怎么一回事|怎么理解|怎么|如何|怎样|干什么|什么|哪些|哪儿|哪里|啥|为啥|为何|到底|究竟|比如说|请问|请教|可以|需要|是不是|是否|分别|一个|一下|说说|讲讲|解释|通常|一般|都|用|要|这样|这些|这个|那个|又|会|为|的|了|是|吗|呢|呀|啊|吧|么|当|时候|时|还|才|更|也|就|在|有|跟|和|与|把|能|可|让|有啥|多少个|[，,、。？！?!：:（）()\s]/gu;
+function safeSpokenDefinition(text) {
+  const q=text.normalize('NFKC').toLowerCase();
+  if(!/[?？]|怎么|如何|怎样|为什么|为何|为啥|哪些|什么|啥|哪一步|哪儿|哪里/u.test(q))return null;
+  if(/用(?:什么|啥)(?:模型|工具)|(?:哪个|哪款)(?:模型|工具)|一定|总是|全部|不能|不要|除非|假设|如果|前提|禁止|只(?:许|能|限|用)|不得|并非|不(?:是|用|会|需要|同意|等于)|个人|项目|你们|我们|你的|简历|实际(?:做过|用了)|多少|\d/u.test(q))return null;
+  for(const {id,anchors,vocabulary} of spokenScopes){
+    if(anchors.every(re=>re.test(q))&&!q.replace(vocabulary,'').replace(speechGlue,''))return bySource.get('common:'+id);
+  }
+  return null;
+}
 function findCommonAnswer(question) {
   if(typeof question!=='string')return null;
   const workedExample = byExactCase.get(exactCaseKey(question));
@@ -211,7 +345,7 @@ function findCommonAnswer(question) {
   const normalized=canonical(spoken);
   const intent=equivalentIntents.find(([,form])=>form.test(spoken)) ??
     spokenIntents.find(([,form])=>form.test(normalized));
-  return intent?bySource.get('common:'+intent[0]):null;
+  return intent?bySource.get('common:'+intent[0]):spokenForms.get(spokenKey(question))||safeSpokenDefinition(question);
 }
 function commonCitation(sourceId, sourceRevision) {
   const entry = bySource.get(sourceId);

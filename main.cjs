@@ -8,7 +8,7 @@ const { createMainWindow, installScreenshotHandlers } = require('./desktop.cjs')
 const { installCapturePermissions } = require('./capture-main.cjs');
 const { openStore, submissionInput, validateFirstSentenceMs } = require('./knowledge.cjs');
 const { openSettings } = require('./settings.cjs');
-const { streamAnswer, buildMessages, buildRecognitionMessages } = require('./providers.cjs');
+const { streamAnswer, buildMessages, buildRecognitionMessages, hasSourceContradiction } = require('./providers.cjs');
 const { chooseAnswer, entries: commonQuestions } = require('./common-bank.cjs');
 
 const selfTest = process.argv.includes('--self-test') || process.argv.includes('--integrated-check') || process.argv.includes('--vision-check');
@@ -40,15 +40,18 @@ function routeQuestion(value, { lookup, spoken }) {
     confirmedProject:lookup?value.confirmedProject:undefined,
     previousQuestions:lookup?previous.filter(p=>p.role==='user'&&p.content.length<=8000).slice(-3).map(p=>p.content):[]});
   const scoped=lookup&&retrieved.resolvedProject;
-  const switchProject=!!scoped&&previous.length>0&&value.context?.project!==scoped;
-  if(switchProject)previous=[];
-  const applicable=scoped?{...value.conditions,project:scoped}:value.conditions;
-  const result=lookup?chooseAnswer(question,retrieved,{conditions:applicable,previous}):retrieved;
-  return {question,previous,result,scoped,applicable,switchProject,validContext};
+  const topicQuestion=lookup&&retrieved.topicQuestion||question;
+  const resetConversation=!validContext||!!(lookup&&retrieved.topicChanged)||!!(scoped&&previous.length&&value.context?.project!==scoped);
+  if(resetConversation)previous=[];
+  const applicable={...value.conditions};
+  if(lookup&&retrieved.topicChanged)delete applicable.project;
+  if(scoped)applicable.project=scoped;
+  const result=lookup?chooseAnswer(topicQuestion,retrieved,{conditions:applicable,previous}):retrieved;
+  return {question,topicQuestion,previous,result,scoped,applicable,resetConversation};
 }
 function trialAnswer(value) {
-  const {result,scoped,applicable,switchProject,validContext}=routeQuestion(value,{lookup:true,spoken:false});
-  return {...result,project:scoped||null,conditions:applicable||{},resetConversation:!validContext||switchProject};
+  const {result,scoped,applicable,topicQuestion,resetConversation}=routeQuestion(value,{lookup:true,spoken:false});
+  return {...result,project:scoped||null,conditions:applicable,topicQuestion,resetConversation};
 }
 async function startAnswer(value) {
   if(!value) throw new Error('请输入有效的问题');
@@ -64,7 +67,7 @@ async function startAnswer(value) {
   if(submission && (submission.kind==='image')!==!!images.length)throw new Error('提交方式与图片不一致');
   const spoken=(submission?['voice-auto','transcript-click'].includes(submission.kind):value.spoken===true) && !images.length && mode==='answer';
   const lookup=mode==='answer'&&!images.length;
-  const {question,previous,result,scoped,applicable,switchProject}=routeQuestion(value,{lookup,spoken});
+  const {question,topicQuestion,previous,result,scoped,applicable,resetConversation}=routeQuestion(value,{lookup,spoken});
   stopAnswer();
   const requestId=randomUUID(), controller=new AbortController(), started=performance.now();
   const current = activeAnswer={requestId,controller,profileId,canTime:spoken && !!submission && !value.confirmedProject};
@@ -73,12 +76,13 @@ async function startAnswer(value) {
   setImmediate(async()=>{
     let answer='',firstTokenMs=null;
     try {
+      const context={topicQuestion,topicChanged:!!(lookup&&result.topicChanged),project:scoped||null,resetConversation};
       if(lookup && result.needsProjectClarification){
-        emit({status:'clarify',knowledgeRevision:result.knowledgeRevision,choices:result.projectChoices||[]});
+        emit({status:'clarify',...context,choices:result.projectChoices||[]});
         return; // No provider call, and no unanswered question written to history.
       }
       emit({status:'start',citations:mode==='recognize'?[]:result.items,decision:images.length?'image':result.decision,
-        route:lookup?result.route:null,project:scoped||null,resetConversation:switchProject});
+        route:lookup?result.route:null,...context});
       if (lookup && result.decision==='direct') {
         answer=result.answer; firstTokenMs=performance.now()-started; emit({status:'append',text:answer,firstTokenMs});
       } else {
@@ -86,8 +90,12 @@ async function startAnswer(value) {
         if (images.length && (!config.visionBaseURL || !config.visionModel || !config.visionKey)) throw new Error('截图已保留在本地内存；请在服务设置中填写支持图像的模型，才会上传识题');
         answer=await streamAnswer({baseURL:images.length?config.visionBaseURL:config.baseURL,model:images.length?config.visionModel:config.model,
           apiKey:images.length?config.visionKey:config.apiKey,signal:controller.signal,
-          messages:mode==='recognize'?buildRecognitionMessages(images):buildMessages({question,items:result.items,previous,conditions:applicable,images}),
+          messages:mode==='recognize'?buildRecognitionMessages(images):buildMessages({question:topicQuestion,items:result.items,previous,conditions:applicable,images}),
           onText:text=>{firstTokenMs??=performance.now()-started;emit({status:'append',text,firstTokenMs});}});
+        if(mode==='answer' && hasSourceContradiction(answer,result.items)){
+          emit({status:'citation-conflict'});
+          return;
+        }
       }
       if (!valid()) return;
       if(mode==='answer')store.saveHistory({profileId,sessionId,question,answer,requestId,submission,firstSentenceMs:current.firstSentenceMs,

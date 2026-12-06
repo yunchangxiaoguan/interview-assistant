@@ -247,6 +247,89 @@ test('greetings and audio checks remain transcription only, even around a retain
   assert.equal(q.flush(),'能听清远场语音的模型如何降低延迟？');
 });
 
+test('explicit cancellations and examples stay in transcription while interview constraints remain in the question', async () => {
+  const { QuestionCollector, isQuestion } = await modulePromise;
+  for (const text of ['不用回答，讲一下你对 MCP 的理解只是举例。', '这道题先不用回答，Redis 是什么只是个例子。',
+    '麦克风有声音吗？这里有回声吗？', '现在话筒正常吗？我这边有没有回音？']) {
+    const q = new QuestionCollector({now: () => 0});
+    q.accept(segment('quiet', text));
+    assert.equal(isQuestion(text), false, text);
+    assert.equal(q.flush(1500), null, text);
+    assert.equal(q.pending.size, 0, text);
+  }
+  const q = new QuestionCollector({now: () => 0});
+  q.accept(segment('canceled', '解释一下 MCP。'), 0);
+  q.accept(segment('stop', '这题不用回答。'), 280);
+  q.accept(segment('quoted', '说说你对 MCP 的理解，我只是举例。'), 420);
+  assert.equal(q.flush(1500), null);
+  q.accept(segment('new', '不用回答刚才的问题，下一题，说下 Redis 的持久化。'), 2200);
+  assert.equal(q.flush(2850), '说下 Redis 的持久化。');
+  assert.equal(q.lastTurn.segments[0].rawText, '不用回答刚才的问题，下一题，说下 Redis 的持久化。');
+  for (const text of ['不用讲原理，讲实现', '不用回答定义，直接讲实现', '麦克风回声怎么消除？']) {
+    q.accept(segment(text, text), 3200);
+    assert.equal(q.flush(4600), text);
+  }
+  q.clear();
+  q.accept(segment('condition', '不用讲原理。'), 0);
+  q.accept(segment('ask', '讲实现'), 300);
+  assert.equal(q.flush(1350), '不用讲原理。 讲实现');
+});
+
+test('adjacent independently phrased finals keep their own turn and final segment revisions', async () => {
+  const { QuestionCollector } = await modulePromise;
+  const q = new QuestionCollector({now: () => 0});
+  q.accept(segment('a', '介绍一下 MCP'), 0);
+  q.accept(segment('b', '介绍一下', {isFinal: false}), 280);
+  assert.equal(q.waitMs(1000), null);
+  q.accept(segment('a', '讲一下 MCP 的接入方式。', {revision: 2}), 450);
+  q.accept(segment('b', '介绍一下 Redis', {revision: 2}), 500);
+  q.accept(segment('c', '换个话题，讲讲模型量化。'), 600);
+  assert.equal(q.waitMs(600), 500);
+  assert.equal(q.flush(1100), '讲一下 MCP 的接入方式。');
+  assert.equal(q.lastTurn.segments[0].revision, 2);
+  assert.equal(q.flush(1550), '介绍一下 Redis');
+  assert.equal(q.lastTurn.id, 'b');
+  assert.equal(q.flush(1550), '讲讲模型量化。');
+  assert.equal(q.lastTurn.resetTopic, true);
+  assert.equal(q.pending.size, 0);
+  assert.equal(q.flush(2000), null);
+});
+
+test('adjacent compound instructions and pending questions with conditions stay in one turn', async () => {
+  const { QuestionCollector } = await modulePromise;
+  const q = new QuestionCollector({now: () => 0});
+  for (const [first, next] of [
+    ['解释一下 MCP。', '然后说说它的权限设计。'],
+    ['讲一下怎么做评测。', '举一个实际业务的例子。'],
+    ['说说如何控制超时，如果外部接口始终返回空', '这时候能不能根据证据状态提前退出？'],
+    ['解释一下检索增强生成，先假设模型权重完全动不了', '具体该怎么降低知识库漏召回？'],
+  ]) {
+    q.clear(); q.accept(segment('first', first), 0); q.accept(segment('next', next), 280);
+    assert.equal(q.flush(1400), first + ' ' + next);
+    assert.deepEqual(q.lastTurn.segments.map(entry => entry.segmentId), ['first', 'next']);
+    assert.equal(q.pending.size, 0);
+  }
+});
+
+test('topic switches keep completed updates but discard abandoned and partial prompts', async () => {
+  const { QuestionCollector } = await modulePromise;
+  const q = new QuestionCollector({now: () => 0});
+  q.accept(segment('base', '解释一下向量数据库。'), 0);
+  assert.equal(q.flush(650), '解释一下向量数据库。');
+  q.accept(segment('filter', '补充一个条件，只说权限过滤。'), 900);
+  q.accept(segment('new', '换个话题，讲一下模型量化。'), 1180);
+  assert.equal(q.flush(1550), '解释一下向量数据库。 补充一个条件，只说权限过滤。');
+  assert.equal(q.lastTurn.revision, 2);
+  assert.equal(q.flush(1830), '讲一下模型量化。');
+  q.clear();
+  q.accept(segment('abandoned', '讲一下你对', {isFinal:false}), 0);
+  q.accept(segment('switch', '换个话', {isFinal:false}), 280);
+  q.accept(segment('switch', '换个话题，说下 Redis 的持久化。', {revision:2}), 560);
+  assert.equal(q.flush(1210), '说下 Redis 的持久化。');
+  assert.equal(q.lastTurn.segments.length, 1);
+  assert.deepEqual(q.accept(segment('abandoned', 'Agent 的理解。', {revision:2}), 1300), {});
+});
+
 test('personal statements and microphone speech do not independently submit', async () => {
   const { QuestionCollector } = await modulePromise;
   for (const text of ['我正在介绍项目。', '我知道为什么要用缓存。', '我们已经了解列表和元组的区别。', 'I know why the cache is useful.']) {

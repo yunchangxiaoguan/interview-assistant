@@ -128,8 +128,17 @@ document.addEventListener('keydown',event=>{
  }
 });
 function answerEvent(e){if(awaiting){eventQueue.push(e);return;}if(e.requestId!==requestId || e.profileId!==profileId)return;
+ if(e.status==='start'||e.status==='clarify'){
+  if(contextRevision!==e.knowledgeRevision||e.resetConversation)conversation=[];
+  if(e.topicChanged){
+   $('condition-project').value=e.project||'';
+   currentView.previous=[];currentView.beforeConversation=[];
+  }
+  currentView.contextQuestion=e.topicQuestion||currentView.question;
+  contextRevision=e.knowledgeRevision;contextProject=e.project;
+ }
  if(e.status==='clarify'){currentView.kind='待确认项目';currentView.text=e.choices?.length?'这道题指的是哪个项目？选好后会继续回答原题。':'请在问题里写明项目名称，再发送。';currentView.choices=e.choices;currentView.finished=true;requestId=null;}
- if(e.status==='start'){if(contextRevision!==e.knowledgeRevision||e.resetConversation)conversation=[];contextProject=e.project;currentView.project=e.project;currentView.route=e.route;contextRevision=e.knowledgeRevision;currentView.citations=e.citations;currentView.kind=e.mode==='recognize'?'正在识别题干':e.decision==='direct'?'本地回答':'正在生成';}
+ if(e.status==='start'){currentView.project=e.project;currentView.route=e.route;currentView.citations=e.citations;currentView.kind=e.mode==='recognize'?'正在识别题干':e.decision==='direct'?'本地回答':'正在生成';}
  if(e.status==='append'){answerText+=e.text;currentView.text=answerText;currentView.kind=e.mode==='recognize'?'正在识别题干':'回答中';if(currentView.speechEnd!=null){
    const ms=Math.round(performance.now()-currentView.speechEnd),seconds=(ms/1000).toFixed(2);
    currentView.firstText??=seconds;
@@ -142,8 +151,9 @@ function answerEvent(e){if(awaiting){eventQueue.push(e);return;}if(e.requestId!=
    }
    currentView.timing='估计说完到首段 '+currentView.firstText+' 秒'+(currentView.firstSentence?' · 到首句 '+currentView.firstSentence+' 秒':'');
   }else currentView.timing=`提交到首段数据 ${(e.firstTokenMs/1000).toFixed(2)} 秒`;}
- if(e.status==='done'){if(e.mode==='recognize'){currentView.kind='题干已识别';if(currentView.imageRevision===imageRevision){$('question').value=answerText;notice('题干已填入输入框。请核对或修正，再点击“发送”。');}else notice('图片已变更，本次题干仅供回看，请重新识别当前图片。');}else{conversation.push({role:'user',content:currentView.project&&!currentQuestion.includes(currentView.project)?'关于'+currentView.project+'：'+currentQuestion:currentQuestion},{role:'assistant',content:answerText});conversation=conversation.slice(-6);currentView.kind='回答完成';}currentView.finished=true;currentView.timing+=` · 提交到完成 ${(e.elapsedMs/1000).toFixed(2)} 秒`;requestId=null;}
+ if(e.status==='done'){if(e.mode==='recognize'){currentView.kind='题干已识别';if(currentView.imageRevision===imageRevision){$('question').value=answerText;notice('题干已填入输入框。请核对或修正，再点击“发送”。');}else notice('图片已变更，本次题干仅供回看，请重新识别当前图片。');}else{const subject=currentView.contextQuestion;conversation.push({role:'user',content:currentView.project&&!subject.includes(currentView.project)?'关于'+currentView.project+'：'+subject:subject},{role:'assistant',content:answerText});conversation=conversation.slice(-6);currentView.kind='回答完成';}currentView.finished=true;currentView.timing+=` · 提交到完成 ${(e.elapsedMs/1000).toFixed(2)} 秒`;requestId=null;}
  if(e.status==='error'){currentView.kind='未完成';currentView.finished=true;notice(e.message);requestId=null;}
+ if(e.status==='citation-conflict'){answerText='';currentView.kind='引用待核对';currentView.text='回答引用与本题实际材料不一致。'+(currentView.citations?.length?'请展开下方原文核对，或重新提问。':'请重新提问。');currentView.finished=true;requestId=null;}
  if(e.status==='cancelled'){currentView.kind='已停止';currentView.finished=true;requestId=null;}
  paintView();
 }
@@ -161,15 +171,15 @@ async function ask(text,mode='answer',speech=null,retry=null){
  const reuse=retry?.view||(speech?.turn&&speech.turn.id===currentView?.voiceTurn?.id?currentView:null);
  if(!speech?.turn&&!retry)clearVoiceQuestions();
  const newTopic=speech?.turn?.resetTopic&&!reuse;
- if(newTopic){conversation=[];contextProject=null;}
+ if(newTopic){conversation=[];contextProject=null;$('condition-project').value='';}
  const beforeConversation=reuse?.beforeConversation||conversation.slice();
  const previous=mode==='answer'&&$('followup').checked?(reuse?.previous||beforeConversation).slice():[];
  // A follow-up may arrive before the preceding answer finishes. Keep its question, not unfinished model text.
- if(mode==='answer'&&$('followup').checked&&!reuse&&!newTopic&&currentView?.mode==='answer'&&!currentView.finished)previous.push({role:'user',content:currentView.question});
+ if(mode==='answer'&&$('followup').checked&&!reuse&&!newTopic&&currentView?.mode==='answer'&&!currentView.finished)previous.push({role:'user',content:currentView.contextQuestion||currentView.question});
  notice();const epoch=answerEpoch+1;await cancelAnswer();if(epoch!==answerEpoch||phase!=='running')return;
  if(reuse)conversation=beforeConversation.slice();
  currentQuestion=question;answerText='';const view=reuse||{index:answerViews.length};
- Object.assign(view,{question,speech,voiceTurn:speech?.turn,speechEnd:retry?null:speech?.end,beforeConversation,previous,askedAt:performance.now(),
+ Object.assign(view,{question,contextQuestion:question,speech,voiceTurn:speech?.turn,speechEnd:retry?null:speech?.end,beforeConversation,previous,askedAt:performance.now(),
   text:'',kind:'准备中',timing:'',firstText:null,firstSentence:null,citations:[],choices:null,termChoices:automatic?null:decision?.choices||null,
   mode,imageRevision,finished:false,retryProject:retry?.project,submission:images.length?{kind:'image'}:speech?.submission||view.submission||{kind:'manual'}});
  if(!reuse){
@@ -342,16 +352,18 @@ function voiceTiming(t){
 function transcriptSubmission(kind,audioSource,segments){return {kind,audioSource,segments:segments.map(({segmentId,revision,text})=>({segmentId,revision,text}))};}
 function submitVoiceQuestion(){
  if(phase!=='running'||!$('auto-question').checked||images.length)return;
+ const pending=questions.pending.size;
  const text=questions.flush(undefined,recentQuestion());
- if(!text)return;
+ if(!text){if(questions.pending.size<pending)scheduleVoiceQuestion();return;}
  const turn=questions.lastTurn;
  const segments=turn.segments.map(({segmentId,revision,rawText})=>({segmentId,revision,text:rawText}));
  const ends=turn.segments.map(entry=>entry.speechEnd);
  const end=ends.every(Number.isFinite)?Math.max(...ends):null;
- action(()=>ask(text,'answer',{end,turn,submission:transcriptSubmission('voice-auto','system',segments)}))();
+ action(()=>ask(text,'answer',{end,turn,submission:transcriptSubmission('voice-auto','system',segments)}))().finally(scheduleVoiceQuestion);
 }
 function scheduleVoiceQuestion(){
  clearTimeout(questionTimer);
+ if(phase!=='running'||!$('auto-question').checked||images.length)return;
  const wait=questions.waitMs();
  if(wait!==null)questionTimer=setTimeout(submitVoiceQuestion,wait);
 }
@@ -367,11 +379,6 @@ api.on('asr:transcript',t=>{
  if(!['starting','running'].includes(phase)||!['preparing','capturing'].includes(audio.state)||t.sessionId!==audio.sessionId||t.generation!==audio.generation)return;
  $('transcript-empty')?.remove();const key=t.source+':'+t.segmentId;let node=transcriptNodes.get(key);if(!node){node=document.createElement('div');node.className='transcript';transcriptNodes.set(key,node);$('transcripts').append(node);if(transcriptNodes.size>100){const first=transcriptNodes.keys().next().value;transcriptNodes.get(first).remove();transcriptNodes.delete(first);}}node.replaceChildren();const label=document.createElement('small'),content=document.createElement('div');label.textContent=(t.source==='mic'?'我的麦克风':'系统声音')+(t.isFinal?' · 已确认':' · 识别中');content.textContent=t.text;node.append(label,content);if(t.isFinal)node.append(button('用这段提问',()=>{$('question').value=t.text;return ask(t.text,'answer',{...voiceTiming(t),submission:transcriptSubmission('transcript-click',t.source,[t])});}));$('transcripts').scrollTop=$('transcripts').scrollHeight;
  if(!$('auto-question').checked||images.length||t.source!=='system')return;
- if(questions.startsNewTopic(t)&&questions.pending.size){
-  clearTimeout(questionTimer);
-  submitVoiceQuestion();
-  questions.discardIncomplete();
- }
  const reviseSubmitted=currentView?.voiceTurn?.id===questions.lastTurn?.id&&(!currentView?.finished||!!currentView?.termChoices);
  const result=questions.accept(t,undefined,{reviseSubmitted,speechEnd:t.isFinal?voiceTiming(t).end:null});
  if(result.discarded)notice('转写片段过长，已停止自动提交；请从右侧选段或手动整理问题。');
@@ -493,17 +500,19 @@ async function runTrial(input,confirmedProject){
  heading.textContent=question;
  meta.className='muted';meta.textContent=[result.needsProjectClarification?'待确认项目':result.route,...Object.values(result.conditions)].filter(Boolean).join(' · ');
  row.append(heading,meta,detail);out.replaceChildren(row);
+ if(result.resetConversation)trialPrevious=[];
+ if(result.topicChanged)$('condition-project').value=result.project||'';
+ trialContext={profileId:owner,knowledgeRevision:result.knowledgeRevision,project:result.project};
  if(result.needsProjectClarification){
   detail.textContent=result.projectChoices?.length?'这道题指的是哪个项目？':'请在问题里写明项目名称，再试问。';
   for(const project of result.projectChoices||[])row.append(button(project,()=>runTrial(question,project)));
   return;
  }
- if(result.resetConversation)trialPrevious=[];
- const contextualQuestion=result.project&&!question.includes(result.project)?'关于'+result.project+'：'+question:question;
+ const subject=result.topicQuestion||question;
+ const contextualQuestion=result.project&&!subject.includes(result.project)?'关于'+result.project+'：'+subject:subject;
  trialPrevious.push({role:'user',content:contextualQuestion});
  // Keep the turn boundary used by live routing even when there is no local answer text.
  trialPrevious.push({role:'assistant',content:result.answer||''});trialPrevious=trialPrevious.slice(-6);
- trialContext={profileId:owner,knowledgeRevision:result.knowledgeRevision,project:result.project};
  detail.textContent=result.decision==='direct'?result.answer:result.items.length?'面试时会参考下列材料。请检查原文是否包含题目所需的事实。':'当前没有可引用的本地材料。可补充原文或保存一条自己的问答。';
  if(result.decision!=='direct' && result.reasons?.length){
   const reason=document.createElement('p');reason.className='muted';reason.textContent=result.reasons.join('。');row.append(reason);
