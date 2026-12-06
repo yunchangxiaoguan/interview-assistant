@@ -101,7 +101,11 @@ const experienceTopics = [
 ];
 const ownImplementation = /(?:你|您|本人)(?:在[^，,。？！?]{1,24}?)?(?:自己|个人|手里|这边|具体|主要|实际|亲自|当时|独立|参与|来|所|都)*(?:编写|开发|实现|维护|写|做)(?:了|的|是|过|哪|什么|多少|怎样|怎么|如何)/u;
 const measuredResult = /^(?:那么?[，,\s]*)?(?:你们)?(?:当时|实际|实测|最终|线上|上线后|项目)?的?(?:准确率|召回率|命中率|吞吐量|并发数|付费(?:用户)?数|QPS|响应(?:时间|耗时)).{0,15}(?:多少|多高|多大|几成|翻了几倍|提高了几)/iu;
-const isProjectFollowup = value => projectFollowup.test(value)||ownImplementation.test(value)||measuredResult.test(value);
+const pastImplementation = /(?:你|您)(?:亲自|自己|当时)?(?:部署|搭建|接入|上线|实现|维护)过的|你们(?:当时|最终|上线时)(?:实际)?(?:用|选|接入|部署)(?:的|了)|你们的[^，。？！?,]{1,32}(?:怎么|如何)(?:接入?|部署|搭建|实现|部署上线)的/u;
+const deploymentMeasurement = /^(?:那么?[，,\s]*)?(?:你们|简历[上里中]|项目(?:里|中|的)?(?=当时|实际|实测|上线后|峰值|显存|并发)|线上|实测|上线后)(?=[^？?。]{0,40}(?:显存|并发|准确率|召回率|命中率|吞吐量|QPS))[^？?。]{0,60}(?:多少|多高|多大|几个|几路|几\s*(?:g|张))/iu;
+const aiCodeShare = /(?:你|您)们?(?:平时|当时|实际)?(?:使用|用|让)\s*AI\s*(?:辅助)?(?:编写|写|生成)(?:了|过)多少代码|^(?:(?:你|您)们?(?:项目中|平时)?(?:使用|用|的)?)?\s*AI\s*(?:生成|写)(?:的)?代码(?:的)?(?:比例|占比)(?:是|有)?多少[？?。\s]*$/iu;
+const isProjectFollowup = value => projectFollowup.test(value)||ownImplementation.test(value)||measuredResult.test(value)||aiCodeShare.test(value)||
+  pastImplementation.test(value)||(deploymentMeasurement.test(value)&&!/如果|假设|估算|估计需要|一般需要/u.test(value));
 const ordinalPattern = /第\s*([0-9一二两三四五六七八九十百]+)\s*(?:个|项|段)?\s*项目|项目\s*([0-9一二两三四五六七八九十百]+)(?=\s*[：:、.．)）])/gu;
 function ordinalNumber(part) {
   if (/^\d+$/.test(part)) return Number(part);
@@ -406,7 +410,9 @@ function openStore(dbPath) {
   }
   function publicDoc(row) { return { id: row.id, profileId: row.profile_id, title: row.title, text: row.text, format: row.format, sourceName: row.source_name, hash: row.hash, revision: row.revision }; }
   function remove(table, profileId, recordId) { profile(profileId); existing(table, profileId, recordId); return transaction(() => { db.prepare(`DELETE FROM ${table} WHERE id=? AND profile_id=?`).run(recordId, profileId); if (table !== 'history') bump(profileId); return true; }); }
+  const reviews = require('./review.cjs').openReviews(db);
   const api = {
+    reviews,
     listProfiles: () => db.prepare('SELECT id,name,revision AS knowledgeRevision FROM profiles ORDER BY rowid').all(),
     saveProfile(value) {
       object(value); const name = text(value.name, '人物名称', 100).trim();
@@ -416,6 +422,7 @@ function openStore(dbPath) {
     },
     deleteProfile(profileId) {
       profile(profileId);
+      reviews.checkRemoval(profileId);
       db.prepare('DELETE FROM profiles WHERE id=?').run(profileId);
       if (cachedProfile === profileId) clearLexicalCache();
       return true;
@@ -678,7 +685,7 @@ function openStore(dbPath) {
     },
     listHistory(profileId) { profile(profileId); return db.prepare('SELECT * FROM history WHERE profile_id=? ORDER BY rowid DESC').all(profileId).map(row => ({ id: row.id, profileId: row.profile_id, createdAt: row.created_at, ...JSON.parse(row.data) })); },
     deleteHistory: (profileId, recordId) => remove('history', profileId, recordId),
-    close() { clearLexicalCache(); db.close(); }
+    close() { try { reviews.interrupt(); } finally { clearLexicalCache(); db.close(); } }
   };
   return api;
 }

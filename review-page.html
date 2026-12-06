@@ -1,0 +1,88 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; media-src 'self' file:; base-uri 'none'">
+<title>模拟面试复盘</title>
+<style>
+*{box-sizing:border-box}body{max-width:1060px;margin:36px auto;padding:0 28px 60px;font:16px/1.65 system-ui,"Microsoft YaHei",sans-serif;color:#1c3043;background:#fafbf9}
+header,section{margin:1.2em 0;padding:0 0 1.2em;border-bottom:1px solid #ced6da}h1,h2,h3,p{margin:.35em 0}h2{font-size:21px}h3{font-size:17px}
+button,input,select{font:inherit}button{cursor:pointer;border:1px solid #94a9b8;border-radius:5px;background:white;color:#184969;padding:.18em .65em}button:disabled{opacity:.6;cursor:default}
+.track{display:inline-grid;gap:.3em;margin-right:24px}audio{width:345px}article{background:white;padding:12px 16px;margin:8px 0;border-left:3px solid #518480}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;margin:4px 0}.line{display:grid;grid-template-columns:86px 110px 1fr 80px;gap:8px;align-items:start;padding:6px 0;border-bottom:1px solid #e2e7e7}
+small,.muted{color:#516572}input[type=text]{width:50%}summary{cursor:pointer}
+</style>
+<header><h1>模拟面试复盘</h1><p id="meta"></p></header>
+<section><h2>本场录音</h2><div id="tracks"></div><p id="gaps" class="muted"></p><details><summary>查看录制与转写状态</summary><ul id="events"></ul></details></section>
+<section><h2>提问与学生口答</h2><p class="muted">按转写时序将学生发言归到前一道题。点击时间可听原声；串音、多人发言和连续追问请结合录音核对。</p><div id="questions"></div></section>
+<section><h2>完整转写与校订</h2><p class="muted">初始角色按音源标注。可改角色、勾选漏掉的提问，或听录音补记一句。校订后请把保存的 HTML 与 WAV 放在同一个文件夹。</p><div id="lines"></div>
+<form id="add"><label>定位秒数 <input id="second" type="number" min="0" step="0.001" value="0" required></label>
+<select id="role" aria-label="补记角色"><option value="system">面试官</option><option value="mic">学生</option></select>
+<input id="words" type="text" placeholder="输入核对后的原话" aria-label="核对后的原话" required maxlength="32768"><button>补记</button></form>
+<p><button id="save">保存校订稿</button></p></section>
+<section><h2>助手参考答案</h2><p class="muted">以下来自本场已经完成的问答记录。</p><div id="refs"></div></section>
+<script type="application/json" id="data">/*REVIEW_DATA*/</script>
+<script>
+'use strict';
+const data=JSON.parse(document.getElementById('data').textContent);
+const el=id=>document.getElementById(id);
+const make=(tag,text)=>{const e=document.createElement(tag);if(text!==undefined)e.textContent=text;return e;};
+const time=ms=>{const s=Math.floor(ms/1000);return Math.floor(s/60)+':'+String(s%60).padStart(2,'0');};
+const roles={system:'面试官',mic:'学生'}, names={system:'系统声音',mic:'麦克风'};
+const players={};
+function jump(line){
+  const b=make('button',time(line.ms));
+  const player=players[line.source] || players.system || players.mic;
+  b.disabled=!player;
+  b.onclick=()=>{Object.values(players).forEach(p=>p.pause());el('second').value=String(line.ms/1000);
+    player.currentTime=line.ms/1000;player.play().catch(()=>{el('gaps').textContent='播放失败，请完整解压 ZIP 并保留两个文件的相对位置。';});};
+  return b;
+}
+function questions(){
+  const box=el('questions');box.replaceChildren();
+  let card,answers;
+  function endGroup(){if(card&&!answers)card.append(make('small','这一题后没有已确认的学生口答文字，请回听录音。'));}
+  for(const line of data.lines){
+    if(line.question){
+      endGroup();card=make('article');answers=0;card.append(jump(line),make('h3',line.text));box.append(card);
+    }else if(card && (line.role||line.source)==='mic'){
+      card.append(make('small','学生口答'),jump(line),make('pre',line.text));answers++;
+    }
+  }
+  endGroup();if(!card)box.textContent='暂无已标记的提问，可在下方核对转写或听录音补记。';
+}
+function render(){
+  const box=el('lines');box.replaceChildren();
+  for(const line of data.lines){
+    const row=make('div');row.className='line';const role=make('select');
+    role.setAttribute('aria-label','发言角色');
+    for(const key of Object.keys(roles))role.add(new Option(roles[key],key));
+    role.value=line.role||line.source;role.onchange=()=>{line.role=role.value;questions();};
+    const words=make('div');words.append(make('small',line.added?'手工补记':'音源 · '+names[line.source]),make('pre',line.text));
+    const label=make('label'),check=make('input');check.type='checkbox';check.checked=!!line.question;
+    check.onchange=()=>{line.question=check.checked;questions();};label.append(check,' 提问');row.append(jump(line),role,words,label);box.append(row);
+  }
+  if(!data.lines.length)box.textContent='本场没有已确认的转写。';
+  questions();
+}
+el('meta').textContent=new Date(data.started).toLocaleString()+' · 本场 '+time(data.duration)+(data.interrupted?' · 未正常结束，已保留收到的内容':'');
+for(const source of ['system','mic']){
+  const item=make('div');item.className='track';item.append(make('strong',names[source]));
+  if(data.tracks.includes(source)){const audio=make('audio');audio.controls=true;audio.preload='metadata';audio.src=source+'.wav';players[source]=audio;item.append(audio);}
+  else item.append(make('span',data.selected.includes(source)?'已选择，未收到可用音频帧':'本场未开启'));
+  el('tracks').append(item);
+}
+el('gaps').textContent='两路使用同一条时间轴。暂停或尚未收到数据的时段在 WAV 中留作静音。';
+for(const e of data.events)el('events').append(make('li',time(e.ms)+' · '+e.text));
+for(const ref of data.refs){const d=make('details');d.append(make('summary',ref.question),make('pre',ref.answer));el('refs').append(d);}
+if(!data.refs.length)el('refs').textContent='本场没有已完成的助手参考答案。';
+el('second').max=String(data.duration/1000);
+el('add').onsubmit=e=>{e.preventDefault();const text=el('words').value.trim();if(!text)return;
+  const source=el('role').value;data.lines.push({ms:Math.round(Number(el('second').value)*1000),source,text,question:source==='system',added:true});
+  data.lines.sort((a,b)=>a.ms-b.ms);el('words').value='';render();};
+el('save').onclick=()=>{
+  const doc=document.documentElement.cloneNode(true);
+  for(const id of ['tracks','lines','questions','events','refs'])doc.querySelector('#'+id).replaceChildren();
+  doc.querySelector('#data').textContent=JSON.stringify(data).replaceAll('<','\\u003c');
+  const url=URL.createObjectURL(new Blob(['<!doctype html>'+doc.outerHTML],{type:'text/html;charset=utf-8'}));
+  const a=make('a');a.href=url;a.download='复盘校订.html';a.click();setTimeout(()=>URL.revokeObjectURL(url),5000);
+};
+render();
+</script></html>

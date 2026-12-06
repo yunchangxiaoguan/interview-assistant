@@ -7,7 +7,7 @@ const path = require('node:path');
 const os = require('node:os');
 const { randomUUID, createHash } = require('node:crypto');
 const { execFileSync } = require('node:child_process');
-const { createASR } = require('./asr.cjs');
+const { createASR, ASR_MODELS, DEFAULT_ASR_MODEL } = require('./asr.cjs');
 
 function decodePCM16Wav(wav) {
   if (wav.toString('ascii', 0, 4) !== 'RIFF' || wav.toString('ascii', 8, 12) !== 'WAVE') throw new Error('Invalid test WAV');
@@ -32,34 +32,9 @@ function decodePCM16Wav(wav) {
 const sleep = ms => new Promise(resolve => setTimeout(resolve, Math.max(0, ms)));
 const normalize = value => value.toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, '');
 
-async function run() {
-  const startAt = performance.now();
+async function syntheticFixture(english) {
   const file = path.join(os.tmpdir(), `interviewdog-synthetic-asr-${randomUUID()}.wav`);
-  const artifact = path.join(__dirname, 'artifacts', 'asr-live-check.json');
-  const report = { test: 'Windows System.Speech synthetic audio only', date: new Date().toISOString(),
-    provider: 'Alibaba Cloud Beijing workspace', model: 'paraformer-realtime-v2',
-    microphoneCaptured: false, desktopAudioCaptured: false, personalMaterialsSent: false,
-    stages: [], transcripts: [], passed: false, normalization: 'Ignore case, punctuation and spacing; preserve letters, digits and Chinese characters',
-    limitations: ['English fallback if no installed Chinese voice', 'Does not verify Windows loopback or meeting receiver',
-      'Speech-end timing uses a waveform amplitude threshold, not a manually annotated phonetic boundary', 'Single synthetic sample does not establish accuracy or latency percentiles'] };
-  let asr;
-  let streamStart;
-  let relevantFinalAt;
-  const finalById = new Map();
   try {
-    asr = createASR({ onStatus: status => {
-      report.stages.push({ event: status.state, code: status.code, elapsedMs: Math.round(performance.now() - startAt) });
-    }, onTranscript: event => {
-      const elapsedMs = performance.now() - startAt;
-      report.transcripts.push({ text: event.text, isFinal: event.isFinal, segmentId: event.segmentId,
-        revision: event.revision, providerStartMs: event.providerStartMs, providerEndMs: event.providerEndMs,
-        elapsedMs: Math.round(elapsedMs) });
-      if (event.isFinal) {
-        finalById.set(event.segmentId, event);
-        const combined = [...finalById.values()].sort((a, b) => a.providerStartMs - b.providerStartMs).map(item => item.text).join(' ');
-        if (/(python|派森)/i.test(combined) && /(list|列表)/i.test(combined) && /(tuple|元组)/i.test(combined)) relevantFinalAt ??= performance.now();
-      }
-    } });
     const script = `
       $ErrorActionPreference = 'Stop'
       [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
@@ -68,10 +43,11 @@ async function run() {
       try {
         $testVoices = @($testSpeech.GetInstalledVoices() | Where-Object Enabled)
         $testVoice = $testVoices | Where-Object { $_.VoiceInfo.Culture.Name -like 'zh-*' } | Select-Object -First 1
-        if (-not $testVoice) { $testVoice = $testVoices | Where-Object { $_.VoiceInfo.Culture.Name -like 'en-*' } | Select-Object -First 1 }
+        if ($env:ASR_COMPARE_ENGLISH -eq '1' -or -not $testVoice) { $testVoice = $testVoices | Where-Object { $_.VoiceInfo.Culture.Name -like 'en-*' } | Select-Object -First 1 }
         if (-not $testVoice) { throw 'No Chinese or English test voice available' }
         $testSpeech.SelectVoice($testVoice.VoiceInfo.Name)
-        if ($testVoice.VoiceInfo.Culture.Name -like 'zh-*') { $testSentence = '这是合成语音测试，请问 Python 的列表和元组有什么区别？' }
+        if ($env:ASR_COMPARE_ENGLISH -eq '1') { $testSentence = 'How would you connect FastAPI, Redis and Kafka to a LangChain RAG pipeline in Python?' }
+        elseif ($testVoice.VoiceInfo.Culture.Name -like 'zh-*') { $testSentence = '这是合成语音测试，请问 Python 的列表和元组有什么区别？' }
         else { $testSentence = 'For this synthetic test, what is the difference between a Python list and a tuple?' }
         $testFormat = New-Object System.Speech.AudioFormat.SpeechAudioFormatInfo(32000, [System.Speech.AudioFormat.AudioBitsPerSample]::Sixteen, [System.Speech.AudioFormat.AudioChannel]::Mono)
         $testSpeech.SetOutputToWaveFile($env:ASR_SYNTHETIC_WAV, $testFormat)
@@ -81,8 +57,7 @@ async function run() {
       } finally { $testSpeech.Dispose() }
     `;
     const synthesis = JSON.parse(execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
-      { encoding: 'utf8', windowsHide: true, timeout: 30000, env: { ...process.env, ASR_SYNTHETIC_WAV: file }, stdio: ['ignore', 'pipe', 'pipe'] }).trim());
-    report.synthesis = synthesis;
+      { encoding: 'utf8', windowsHide: true, timeout: 30000, env: { ...process.env, ASR_SYNTHETIC_WAV: file, ASR_COMPARE_ENGLISH: english ? '1' : '0' }, stdio: ['ignore', 'pipe', 'pipe'] }).trim());
     const wav = fs.readFileSync(file);
     const decoded = decodePCM16Wav(wav);
     const source = fs.readFileSync(path.join(__dirname, 'capture-session.js'), 'utf8');
@@ -95,10 +70,51 @@ async function run() {
     let lastAudibleSample = 0;
     for (let offset = 0; offset < speechPCM.length; offset += 2) if (Math.abs(speechPCM.readInt16LE(offset)) >= 164) lastAudibleSample = offset / 2;
     const pcm = Buffer.concat([speechPCM, Buffer.alloc(16000 * 2 * 2)]); // Two seconds of explicit test silence for finalization.
-    report.audio = { inputSampleRate: decoded.sampleRate, sampleRate: 16000, channels: 1, format: 'pcm_s16le',
+    const audio = { inputSampleRate: decoded.sampleRate, sampleRate: 16000, channels: 1, format: 'pcm_s16le',
       speechDurationMs: speechPCM.length / 32, sentDurationMs: pcm.length / 32,
       audibleEndMs: lastAudibleSample / 16, speechEndThreshold: 'abs(PCM16) >= 164 (~-46 dBFS)',
       sha256: createHash('sha256').update(speechPCM).digest('hex') };
+    return { synthesis, pcm, audio };
+  } finally { fs.rmSync(file, { force: true }); }
+}
+
+const englishTerms = {
+  FastAPI: /\bfast[\s.-]*a[\s.-]*p[\s.-]*i\b/i,
+  Redis: /\bredis\b/i, Kafka: /\bkafka\b/i,
+  LangChain: /\blang[\s-]*chain\b/i,
+  RAG: /\br[\s.-]*a[\s.-]*g\b/i, Python: /\bpython\b/i
+};
+
+async function run(model, { synthesis, pcm, audio }, compareEnglish) {
+  const startAt = performance.now();
+  const name = compareEnglish ? `asr-english-${model}.json` : 'asr-live-check.json';
+  const artifact = path.join(__dirname, 'artifacts', name);
+  const report = { test: 'Windows System.Speech synthetic audio only', date: new Date().toISOString(),
+    provider: 'Alibaba Cloud Beijing workspace', model, synthesis, audio,
+    microphoneCaptured: false, desktopAudioCaptured: false, personalMaterialsSent: false,
+    stages: [], transcripts: [], passed: false, normalization: 'Ignore case, punctuation and spacing; preserve letters, digits and Chinese characters',
+    limitations: ['English fallback if no installed Chinese voice', 'Does not verify Windows loopback or meeting receiver',
+      'Speech-end timing uses a waveform amplitude threshold, not a manually annotated phonetic boundary', 'Single synthetic sample does not establish accuracy or latency percentiles'] };
+  let asr;
+  let streamStart;
+  let relevantFinalAt;
+  const finalById = new Map();
+  try {
+    asr = createASR({ model, onStatus: status => {
+      report.stages.push({ event: status.state, code: status.code, elapsedMs: Math.round(performance.now() - startAt) });
+    }, onTranscript: event => {
+      const elapsedMs = performance.now() - startAt;
+      report.transcripts.push({ text: event.text, isFinal: event.isFinal, segmentId: event.segmentId,
+        revision: event.revision, providerStartMs: event.providerStartMs, providerEndMs: event.providerEndMs,
+        elapsedMs: Math.round(elapsedMs) });
+      if (event.isFinal) {
+        finalById.set(event.segmentId, event);
+        const combined = [...finalById.values()].sort((a, b) => a.providerStartMs - b.providerStartMs).map(item => item.text).join(' ');
+        const relevant = compareEnglish ? Object.values(englishTerms).every(pattern => pattern.test(combined))
+          : /(python|派森)/i.test(combined) && /(list|列表)/i.test(combined) && /(tuple|元组)/i.test(combined);
+        if (relevant) relevantFinalAt ??= performance.now();
+      }
+    } });
     const identity = { sessionId: `synthetic-${randomUUID()}`, generation: 1, source: 'system' };
     await asr.start(identity);
     streamStart = performance.now();
@@ -119,18 +135,21 @@ async function run() {
       estimatedSpeechEndElapsedMs: Math.round(streamStart - startAt + report.audio.audibleEndMs),
       relevantFinalElapsedMs: relevantFinalAt ? Math.round(relevantFinalAt - startAt) : null,
       relevantFinalAfterEstimatedSpeechEndMs: relevantFinalAt ? Math.round(relevantFinalAt - streamStart - report.audio.audibleEndMs) : null };
-    report.passed = report.targetTermsPresent && report.normalizedExactMatch && finalById.size > 0;
+    if (compareEnglish) {
+      report.matchedTerms = Object.entries(englishTerms).filter(([, pattern]) => pattern.test(report.finalText)).map(([term]) => term);
+      report.expectedTerms = Object.keys(englishTerms);
+    }
+    report.passed = finalById.size > 0 && (compareEnglish || (report.targetTermsPresent && report.normalizedExactMatch));
     if (!report.passed) report.failureCode = report.targetTermsPresent ? 'FINAL_TEXT_MISMATCH' : 'NO_RELEVANT_FINAL';
   } catch (error) {
     // Never serialize raw library errors, environment values, or child output.
     report.failureCode = /^[A-Z0-9_]{1,64}$/.test(error.code || '') ? error.code : 'SYNTHETIC_TEST_FAILED';
   } finally {
     await asr?.stop();
-    try { fs.unlinkSync(file); } catch { /* not created or already removed */ }
     fs.mkdirSync(path.dirname(artifact), { recursive: true });
     fs.writeFileSync(artifact, JSON.stringify(report, null, 2) + '\n', 'utf8');
   }
-  console.log(JSON.stringify({ passed: report.passed, culture: report.synthesis?.culture, finalText: report.finalText,
+  console.log(JSON.stringify({ passed: report.passed, model, matchedTerms: report.matchedTerms, audioSHA256: audio.sha256, culture: report.synthesis?.culture, finalText: report.finalText,
     normalizedExactMatch: report.normalizedExactMatch, relevantFinalAfterEstimatedSpeechEndMs: report.timing?.relevantFinalAfterEstimatedSpeechEndMs,
     failureCode: report.failureCode, artifact }));
   if (!report.passed) process.exitCode = 1;
@@ -138,6 +157,12 @@ async function run() {
 
 if (require.main === module) {
   if (!process.argv.includes('--run')) { console.log('Explicit live test opt-in required: node asr-live-check.cjs --run'); }
-  else run().catch(() => { console.log('SYNTHETIC_TEST_FAILED'); process.exitCode = 1; });
+  else (async()=>{
+    const compareEnglish = process.argv.includes('--compare-english');
+    const fixture = await syntheticFixture(compareEnglish);
+    for (const model of compareEnglish ? ASR_MODELS.map(m=>m.id) : [DEFAULT_ASR_MODEL]) {
+      await run(model, fixture, compareEnglish);
+    }
+  })().catch(() => { console.log('SYNTHETIC_TEST_FAILED'); process.exitCode = 1; });
 }
 module.exports = { decodePCM16Wav, normalize };

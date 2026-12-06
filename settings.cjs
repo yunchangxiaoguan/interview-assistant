@@ -1,6 +1,6 @@
 const fs = require('node:fs');
 const { DEFAULT_BASE, DEFAULT_MODEL, validateBase } = require('./providers.cjs');
-const { resolveASRURL } = require('./asr.cjs');
+const { resolveASRURL, DEFAULT_ASR_MODEL, ASR_MODELS, validateASRModel } = require('./asr.cjs');
 
 function openSettings(file, safeStorage) {
   let data = {};
@@ -20,6 +20,7 @@ function openSettings(file, safeStorage) {
   }
   return {
     get() { return { baseURL:data.baseURL || DEFAULT_BASE, model:data.model || DEFAULT_MODEL,
+      asrModel:data.asrModel ?? DEFAULT_ASR_MODEL, asrModels:ASR_MODELS,
       asrBaseURL:data.asrBaseURL || process.env.DASHSCOPE_BASE_URL || '',
       visionBaseURL:data.visionBaseURL || environmentVisionBase, visionModel:data.visionModel || (environmentVisionBase?'qwen3.8-omni-flash':''),
       keyConfigured:!!key('apiKey'), asrKeyConfigured:!!key('asrKey'), visionKeyConfigured:!!key('visionKey'),
@@ -31,6 +32,7 @@ function openSettings(file, safeStorage) {
       next.baseURL = validateBase(value.baseURL);
       if (typeof value.model !== 'string' || !value.model.trim() || value.model.length > 150) throw new Error('请填写模型ID');
       next.model = value.model.trim();
+      next.asrModel = validateASRModel(value.asrModel === undefined ? (data.asrModel ?? DEFAULT_ASR_MODEL) : value.asrModel);
       next.visionBaseURL = value.visionBaseURL?.trim() ? validateBase(value.visionBaseURL) : '';
       next.visionModel = String(value.visionModel || '').trim().slice(0,150);
       const asrBaseURL=value.asrBaseURL===undefined?(data.asrBaseURL || process.env.DASHSCOPE_BASE_URL || ''):String(value.asrBaseURL).trim();

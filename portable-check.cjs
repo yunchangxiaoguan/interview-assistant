@@ -112,10 +112,23 @@ async function run({app,win,store,dataPath,tray,trayMenu}){
   await wait("document.getElementById('notice').textContent.includes('问答已保存')");
   assert.equal(store.search(owner,alternate).answer,bulkAnswer);
   store.deleteQA(owner,store.listQA(owner)[0].id);
+  const publicEntries=require('./common-bank.cjs').entries;
+  const mcp=publicEntries.find(e=>e.id===112);
+  assert.ok(mcp && mcp.question.includes('MCP'));
+  const harness=publicEntries.find(e=>e.source.endsWith(' · T15'));
+  assert.ok(harness && harness.question.includes('Harness'));
+  const kvCache=publicEntries.find(e=>e.source.endsWith(' · rep_attn_kv'));
+  assert.ok(kvCache && kvCache.question.includes('KV Cache'));
   await evaluate("document.querySelector('#common-bank summary').click()");
-  await wait("document.querySelectorAll('#common-results details').length===30");
+  await wait("document.querySelectorAll('#common-results details').length==="+publicEntries.length);
   await evaluate("document.getElementById('common-filter').value='RRF';document.getElementById('common-filter').dispatchEvent(new Event('input'))");
-  assert.equal(await evaluate("document.querySelectorAll('#common-results details').length"),1);
+  const rrfTitles=await evaluate("[...document.querySelectorAll('#common-results summary')].map(el=>el.textContent)");
+  assert.ok(rrfTitles.some(title=>title.includes(publicEntries.find(e=>e.id===23).question)));
+  assert.ok(rrfTitles.length<publicEntries.length);
+  await evaluate("document.getElementById('common-filter').value='MCP';document.getElementById('common-filter').dispatchEvent(new Event('input'))");
+  assert.ok((await evaluate("document.getElementById('common-results').textContent")).includes(mcp.source));
+  await evaluate("document.getElementById('common-filter').value='T15';document.getElementById('common-filter').dispatchEvent(new Event('input'))");
+  assert.ok((await evaluate("document.getElementById('common-results').textContent")).includes(harness.answer));
   for(const doc of store.listDocuments(owner))store.deleteDocument(owner,doc.id);
   await evaluate("document.querySelector('[data-page=prepare]').click()");
   await click('session-manual');await click('enter-meeting');await wait('document.body.dataset.sessionState==="ready"');
@@ -160,6 +173,16 @@ async function run({app,win,store,dataPath,tray,trayMenu}){
   assert.equal(publicAnswer.citations[0].sourceId,'common:22');
   assert.equal(publicAnswer.answer,publicAnswer.citations[0].text);
   assert.equal(publicAnswer.answerRoute,'公共题库快答');
+  const checkedSources=[];
+  for(const entry of [mcp,harness,kvCache]){
+    await put('question',entry.question);await click('ask');
+    await wait("document.getElementById('answer').textContent==="+JSON.stringify(entry.answer)+" && document.getElementById('answer-kind').textContent==='回答完成'");
+    const row=store.listHistory(profile.id)[0];
+    assert.equal(row.answerRoute,'公共题库快答');
+    assert.equal(row.citations[0].sourceId,'common:'+entry.id);
+    assert.ok(row.citations[0].title.includes(entry.source));
+    checkedSources.push(row.citations[0].sourceId);
+  }
   await evaluate("document.getElementById('question').value='请你自我介绍一下'");await click('ask');
   await wait("document.getElementById('answer-project').textContent.includes('个人资料待补') && document.getElementById('answer-kind').textContent==='回答完成'");
   assert.equal(store.listHistory(profile.id)[0].citations.length,0);
@@ -180,7 +203,7 @@ async function run({app,win,store,dataPath,tray,trayMenu}){
   assert.equal(store.listQA(profile.id).length,beforeDraft,'Saving from history must start as an editable draft');
   const studentChecks={resumeFileImported:true,selectedExcerptDraft:true,confirmedCardSaved:true,
     pastePreviewReadOnly:true,duplicateSkipped:true,conflictKeptOriginal:true,offlineTrialNoHistory:true,reviewedAliasFastAnswer:true,
-    historyDraftPreservedProject:true,publicQuestionsListed:30,publicQuestionFilter:true,
+    historyDraftPreservedProject:true,publicQuestionsListed:publicEntries.length,publicQuestionFilter:true,publicMcpCitation:checkedSources[0],publicSourceCitations:checkedSources,
     localAnswerAndCitation:publicAnswer.citations[0].sourceId,missingPersonalEvidence:true};
   const result={passed:true,scope:'Packaged desktop controls and SQLite, synthetic resume selected in place of the native file picker, offline',studentChecks,trayCheck:{clickRestores:true,menuRestores:true,manualSessionPaused:true,answerPreserved:true},projectChoice:{project,singleQuestion:true,exclusiveCitation:true},...runtime,integrity,electron:process.versions.electron,node:process.versions.node,testDataPath:dataPath};
   fs.mkdirSync(path.dirname(output),{recursive:true});fs.writeFileSync(output,JSON.stringify(result,null,2));exit.click();return result;
@@ -190,10 +213,11 @@ async function run({app,win,store,dataPath,tray,trayMenu}){
 async function runSubmissionCheck({app,win,store,dataPath,settings}){
  const http=require('node:http'),output=path.join(__dirname,'artifacts','submission-ui-check.json');
  const evaluate=code=>win.webContents.executeJavaScript(code,true),sleep=ms=>new Promise(r=>setTimeout(r,ms));
- const originalSecrets=settings.secrets;let requests=0;
+ const originalSecrets=settings.secrets;let requests=0,lastPrompt;
  const packet=content=>'data: '+JSON.stringify({choices:[{delta:{content}}]})+'\n\n';
  const server=http.createServer(async(req,res)=>{
   let body='';for await(const chunk of req)body+=chunk;
+  lastPrompt=JSON.parse(body).messages.at(-1).content;
   requests++;res.writeHead(200,{'Content-Type':'text/event-stream'});
   if(body.includes('如何复测慢回答')){
    res.write(packet('首段尚未结束'));await sleep(250);
@@ -201,6 +225,8 @@ async function runSubmissionCheck({app,win,store,dataPath,settings}){
    res.end(packet('后续内容。')+'data: [DONE]\n\n');
   }else if(body.includes('如何取消计时测试')){
    res.write(packet('这是已显示的首句。'));await sleep(1000);res.end('data: [DONE]\n\n');
+  }else if(typeof lastPrompt==='string' && lastPrompt.endsWith('当前问题：合成占用请求')){
+   res.write(packet('等待下一道语音题。')); // The next question cancels this stream.
   }else res.end(packet('合成图片答案。')+'data: [DONE]\n\n');
  });
  const checks=[];
@@ -213,7 +239,8 @@ async function runSubmissionCheck({app,win,store,dataPath,settings}){
   async function click(id){await evaluate(`(()=>{const el=document.getElementById(${JSON.stringify(id)});if(!el?.checkVisibility()||el.disabled)throw Error('Unavailable control: '+${JSON.stringify(id)});el.click()})()`);}
   const history=()=>store.listHistory(profileId);
   async function completed(count,kind){const deadline=Date.now()+8000;while(history().length<count&&Date.now()<deadline)await sleep(50);assert.equal(history().length,count);assert.equal(history()[0].submission.kind,kind);await wait("document.getElementById('answer-kind').textContent==='回答完成'");}
-  function transcript(segmentId,text,{source='system',revision=1,isFinal=true,end}={}){win.webContents.send('asr:transcript',{sessionId:'synthetic-submission-check',generation:1,source,segmentId,revision,isFinal,text,sourceCaptureStartMs:0,providerEndMs:end});}
+  let captureId='synthetic-submission-check';
+  function transcript(segmentId,text,{source='system',revision=1,isFinal=true,end}={}){win.webContents.send('asr:transcript',{sessionId:captureId,generation:1,source,segmentId,revision,isFinal,text,sourceCaptureStartMs:0,providerEndMs:end});}
   async function checkLiveTime(){
    const display=await evaluate("document.getElementById('timing').textContent");
    const deadline=Date.now()+2000;while(history()[0].firstSentenceMs==null&&Date.now()<deadline)await sleep(20);
@@ -303,13 +330,57 @@ async function runSubmissionCheck({app,win,store,dataPath,settings}){
   assert.equal(await evaluate("document.querySelectorAll('#history-session option').length"),2);
   checks.push('Reload reads saved timings; changing profile resets meeting filters, and cancellation after first sentence leaves no completed record');
   await evaluate("document.querySelector('[data-page=prepare]').click()");
-  await evaluate(`(async()=>{const {CaptureSession}=await import('./capture-session.js');CaptureSession.prototype.start=async function(){this.sessionId='outage-check';this.generation=1;this.state='capturing';this._status('合成断线回放');};})()`);
-  await click('enter-meeting');await click('audio-start');await wait('document.body.dataset.sessionState==="running"');
+  // Run the actual two-source startup, holding the microphone open while system ASR delivers its first final.
+  await evaluate(`(async()=>{const {CaptureSession}=await import('./capture-session.js');const start=CaptureSession.prototype.start;
+   CaptureSession.prototype.start=function(options){
+    this.beforeCapture=async({sessionId})=>{window.syntheticCaptureId=sessionId;};
+    this._open=async source=>{if(source==='mic')await new Promise(resolve=>{window.finishSyntheticMic=resolve;});};
+    return start.call(this,options);
+   };})()`);
+  await click('enter-meeting');await click('source-mic');await click('audio-start');
+  await wait('document.body.dataset.sessionState==="starting" && !!window.finishSyntheticMic');
+  captureId=await evaluate('window.syntheticCaptureId');
+  const spoken='讲一下你对mcp的理解', beforeMcp=requests, rowsBefore=store.listHistory(other).length;
+  transcript('mcp',spoken);transcript('mcp','学生麦克风也听到了',{source:'mic'});
+  await sleep(1200);
+  assert.equal(requests,beforeMcp);
+  await evaluate('window.finishSyntheticMic()');
+  async function expectSpoken(question,segments,kind='voice-auto'){
+   await wait(`document.getElementById('answer-question').textContent===${JSON.stringify(question)} && document.getElementById('answer-kind').textContent==='回答完成'`);
+   const row=store.listHistory(other)[0];
+   assert.equal(row.question,question);assert.deepEqual(row.submission,{kind,audioSource:'system',segments});
+   assert.ok(lastPrompt.endsWith('当前问题：'+question));
+  }
+  await expectSpoken(spoken,[{segmentId:'mcp',revision:1,text:spoken}]);
+  assert.equal(requests,beforeMcp+1);
+  checks.push('System final during microphone startup reaches the local responder once, with the original unpunctuated MCP prompt');
+
+  await evaluate("document.getElementById('question').value='合成占用请求'");await click('ask');
+  await wait("document.getElementById('answer').textContent==='等待下一道语音题。'");
+  const front='MCP，你讲一下你的理解';
+  transcript('front',front,{isFinal:false});transcript('front','我还在回答',{source:'mic'});
+  await sleep(1200);assert.equal(requests,beforeMcp+2);
+  transcript('front',front,{revision:2});transcript('front',front,{revision:2});
+  await expectSpoken(front,[{segmentId:'front',revision:2,text:front}]);
+  assert.equal(requests,beforeMcp+3);
+  checks.push('A system final replaces an in-flight answer once despite an interleaved microphone segment and duplicate final');
+
+  transcript('lead','讲一下你对mcp的');await sleep(1200);assert.equal(requests,beforeMcp+3);
+  transcript('tail','理解');
+  await expectSpoken('讲一下你对mcp的 理解',[{segmentId:'lead',revision:1,text:'讲一下你对mcp的'},{segmentId:'tail',revision:1,text:'理解'}]);
+  transcript('student',spoken,{source:'mic'});transcript('statement','我用过这个协议。');
+  await sleep(1200);assert.equal(requests,beforeMcp+4);assert.equal(store.listHistory(other).length,rowsBefore+3);
+  await click('auto-question');transcript('off',front);await sleep(1200);
+  assert.equal(requests,beforeMcp+4);assert.equal(store.listHistory(other).length,rowsBefore+3);
+  await evaluate("document.querySelector('#transcripts .transcript:last-child button').click()");
+  await expectSpoken(front,[{segmentId:'off',revision:1,text:front}],'transcript-click');
+  assert.equal(requests,beforeMcp+5);await click('auto-question');
+  checks.push('Incomplete confirmed fragments merge in order; student speech and statements stay silent; auto-off permits explicit selection');
   assert.equal(await evaluate("document.getElementById('auto-question').checked"),true);
   await evaluate("document.getElementById('question').value='保留我的手动草稿'");
   const sentBefore=requests;
   const ambiguous='请讲讲 React。';
-  win.webContents.send('asr:transcript',{sessionId:'outage-check',generation:1,source:'system',segmentId:'ambiguous-react',revision:1,isFinal:true,text:ambiguous});
+  transcript('ambiguous-react',ambiguous);
   await wait("document.getElementById('answer-question').textContent.includes('React')");
   assert.notEqual(await evaluate("document.getElementById('answer-kind').textContent"),'待确认术语','Automatic speech must reach the answer path even if a term is ambiguous');
   await wait("document.getElementById('answer-kind').textContent==='回答完成'");
@@ -317,7 +388,7 @@ async function runSubmissionCheck({app,win,store,dataPath,settings}){
   assert.equal(store.listHistory(other)[0].submission.kind,'voice-auto');
   assert.equal(await evaluate("document.getElementById('question').value"),'保留我的手动草稿');
   checks.push('Automatic speech submits ambiguous terms once and keeps the manual draft');
-  win.webContents.send('asr:status',{sessionId:'outage-check',generation:1,source:'system',state:'error',message:'模拟断线'});
+  win.webContents.send('asr:status',{sessionId:captureId,generation:1,source:'system',state:'error',message:'模拟断线'});
   await wait("document.getElementById('type-instead').checkVisibility()");
   await click('type-instead');await wait('document.body.dataset.sessionState==="running"');
   await evaluate("document.getElementById('question').value='为什么需要混合检索'");await click('ask');

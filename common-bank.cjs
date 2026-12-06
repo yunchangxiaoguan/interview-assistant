@@ -1,6 +1,8 @@
 'use strict';
-const entries = require('./common-bank.json');
-const byQuestion = new Map(), bySource = new Map();
+const entries = require('./common-bank.json').map(entry => ({
+  ...entry, source: entry.source ?? ('110 题高频重点版第 ' + entry.id + ' 题')
+}));
+const byQuestion = new Map(), byExactCase = new Map(), bySource = new Map();
 const revision = 1;
 // Index only public material once when the app opens. Synonyms help find evidence;
 // a similarity score alone never authorizes quoting a whole answer.
@@ -82,6 +84,7 @@ const retrievalTopics = {
   19:[/rag|知识库|召回|检索|资料|材料|证据/u, /不可靠|找不到|没(?:有.{0,6}(?:证据|依据|资料|材料)|找到|查到|搜到|召回|依据)|缺(?:少)?(?:证据|依据)|不足|不够|无依据|拒答/u],
   22:[/混合检索|词项检索|关键词通道/u, /混合检索|向量检索|向量通道/u, /混合检索|一(?:起|块)|结合|搭配|互补/u],
   25:[/重排/u],
+  26:[/编码器|双塔|分开编码|联合编码/u],
   34:[/agent/u, /工作流|固定|路径|步骤|流程|下一步/u],
   43:[/工具|函数调用/u, /schema|参数(?:的)?(?:定义|约束|结构)|输入输出|工具(?:说明|描述)|接口契约|函数签名/u],
   45:[/200|状态码|业务回执|业务状态/u],
@@ -89,7 +92,9 @@ const retrievalTopics = {
   53:[/状态|检查点/u, /记忆/u],
   55:[/thread_id|checkpoint_id|线程.{0,8}(?:检查点|快照|标识|编号)/u],
   57:[/重试|恢复|重放|重跑|宕机|崩溃|中断|断了|重复执行/u, /幂等|防重|重复|副作用|已经.{0,12}(?:执行|发过|成功|扣款)|是否.{0,10}(?:成功|执行)|再(?:扣|发|执行)|结果未知/u],
-  70:[/流式|首句|首字|首token|首块|第一句话/u, /延迟|耗时|计时|慢|等待|排查/u]
+  61:[/召回|检索/u, /生成|回答/u, /评估|评测|评价|质量|效果|分开/u],
+  70:[/流式|首句|首字|首token|首块|第一句话/u, /延迟|耗时|计时|慢|等待|排查/u],
+  113:[/意图|诉求|用户.{0,12}(?:需求|请求|想做|想办|想要)/u]
 };
 
 function questionKey(text) {
@@ -98,19 +103,32 @@ function questionKey(text) {
     .replace(/[?？!！。\s]+$/u, '')
     .replace(/[\s,，、?？]+/gu, '');
 }
+// In worked examples punctuation, case, and spacing can change the input data.
+function exactCaseKey(text) {
+  return text.normalize('NFC').trim().replace(/[?？。]+$/u, '');
+}
 for (const entry of entries) {
   const sourceId = 'common:' + entry.id;
   if (bySource.has(sourceId)) throw new Error('重复公共题号 ' + entry.id);
   bySource.set(sourceId, entry);
+  const exactCase = entry.match === 'exact';
+  const questions = exactCase ? byExactCase : byQuestion;
+  const aliases = [];
+  for (const question of [entry.question, ...entry.aliases]) {
+    const key = exactCase ? exactCaseKey(question) : questionKey(question);
+    if (questions.get(key) === entry) continue;
+    if (questions.has(key)) throw new Error('公共题库问法重复 ' + question);
+    questions.set(key, entry);
+    if (question !== entry.question) aliases.push(question);
+  }
+  entry.aliases = aliases;
+  // Selected reference answers are available for their registered prompts. Worked
+  // examples additionally preserve punctuation that can change the input data.
+  if (exactCase || entry.match === 'preset') continue;
   const prompts=[entry.question,...entry.aliases,subjectTerms[entry.id]].join(' ');
   const terms=searchTerms(prompts+' '+entry.answer);
   for(const term of terms)documentFrequency.set(term,(documentFrequency.get(term)||0)+1);
   indexed.push({entry,terms,questionTerms:searchTerms(prompts)});
-  for (const question of [entry.question, ...entry.aliases]) {
-    const key = questionKey(question);
-    if (byQuestion.has(key) && byQuestion.get(key) !== entry) throw new Error('公共题库问法重复 ' + question);
-    byQuestion.set(key, entry);
-  }
 }
 function relatedQuestions(question) {
   const terms=searchTerms(question);
@@ -126,12 +144,12 @@ function relatedQuestions(question) {
     for(const term of terms){
       if(!candidate.terms.has(term))continue;
       const frequency=documentFrequency.get(term);
-      const weight=Math.log((entries.length+1)/(frequency+1));
+      const weight=Math.log((indexed.length+1)/(frequency+1));
       const inQuestion=candidate.questionTerms.has(term);
       score+=weight*(inQuestion?1:0.55);
       if(frequency<=4&&inQuestion){strong++;if(/^[a-z0-9]/.test(term))anchors++;}
     }
-    if(((strong>=2||anchors>=1)&&score>=5) || (topic && score>=2 && [2,7,19,22,25,57].includes(candidate.entry.id))) {
+    if(((strong>=2||anchors>=1)&&score>=5) || (topic && score>=2 && [2,7,19,22,25,57,61].includes(candidate.entry.id))) {
       ranked.push({entry:candidate.entry,score});
     }
   }
@@ -183,6 +201,8 @@ const spokenIntents = [
 
 function findCommonAnswer(question) {
   if(typeof question!=='string')return null;
+  const workedExample = byExactCase.get(exactCaseKey(question));
+  if (workedExample) return workedExample;
   const key=questionKey(question),exact=byQuestion.get(key);
   if(exact)return exact;
   const spoken=key.replace(/^(?:请(?:你|您)?|麻烦(?:你|您)?|能不能|可以|能否)?(?:简单)?(?:讲(?:一讲|一下|讲)|说(?:一说|一下|说)|解释一下|梳理一下)/u,'').replace(/(?:一下|呢|呀|啊|吧)$/u,'');
@@ -196,7 +216,7 @@ function findCommonAnswer(question) {
 function commonCitation(sourceId, sourceRevision) {
   const entry = bySource.get(sourceId);
   if (!entry || sourceRevision !== revision) throw new Error('公共题号或资料版本不存在');
-  return {sourceId, sourceRevision, title: '公共题库 · 110 题高频重点版第 ' + entry.id + ' 题',
+  return {sourceId, sourceRevision, title: '公共题库 · ' + entry.source,
     location: {field:'answer'}, text:entry.answer};
 }
 function chooseAnswer(question, result, {conditions = {}, previous = []} = {}) {
