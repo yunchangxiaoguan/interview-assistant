@@ -362,7 +362,14 @@ function commonCitation(sourceId, sourceRevision) {
   return {sourceId, sourceRevision, title: '公共题库 · ' + entry.source,
     location: {field:'answer'}, text:entry.answer};
 }
-function chooseAnswer(question, result, {conditions = {}, previous = []} = {}) {
+// Only a whole, unqualified definition question can use the two-line offline answer.
+const bareSpokenTerm = /^(?:请问?|麻烦)?\s*[你您]?\s*(?:简单)?\s*(?:讲讲|讲一下|讲下|谈谈|说说|介绍一下|解释一下|什么是|what is|(?:can you )?explain)?\s*(?:[你您]对)?\s*(?:react|rag|二一\s*g|reedies)\s*(?:的理解|是什么|呢|讲一下)?[\s。？！?!]*$/iu;
+const shortTermAnswers = {
+  react:'在智能体里，ReAct 让模型根据任务选择工具、观察执行结果，再决定下一步。在前端，React 用组件描述界面，数据或状态变化时更新显示。',
+  rag:'如果这里说的是 RAG，它指检索增强生成：先检索与问题相关的资料，再让模型依据资料作答。仅凭这句读音还无法确定所指。',
+  redis:'如果这里说的是 Redis，它是常用于缓存的内存键值存储，可以给键设置过期时间。这句读音也可能是一个专名。'
+};
+function chooseAnswer(question, result, {conditions = {}, previous = [], uncertainTerm} = {}) {
   // An unscoped search can return general study notes for a question about
   // the candidate's real deployment. Only a confirmed answer or project can
   // establish what that team actually used.
@@ -375,6 +382,13 @@ function chooseAnswer(question, result, {conditions = {}, previous = []} = {}) {
   const contextual = Object.values(conditions).some(Boolean) || result.resolvedProject || result.personalIntent ||
     result.needsProjectClarification || previous.some(turn => turn.role === 'user' &&
       /项目|我们|你们|版本|限于|仅限|只用|只能|不能|不得|在.{1,40}(?:下|时)|如果|假设|不要|不许|前提|限定|接下来|以下|从现在|\d+\.\d+|用(?:英文|英语|中文|日语)|以.{1,15}(?:身份|角色)|(?:限|控制在|不超过|最多)\s*[\d一二三四五六七八九十]+|(?:只|仅)(?:讲|说|回答)/u.test(turn.content));
+  if (uncertainTerm) {
+    if (!contextual && bareSpokenTerm.test(question.trim()) && Object.hasOwn(shortTermAnswers,uncertainTerm)) {
+      return {...result, decision:'direct', route:'术语简答', answer:shortTermAnswers[uncertainTerm], items:[]};
+    }
+    const items = result.personalIntent || result.resolvedProject ? result.items : [];
+    return {...result, decision:items.length?'retrieve':'none', route:items.length?'结合个人资料生成':'模型生成', answer:undefined, items};
+  }
   if (result.decision === 'direct' && !previous.length) return {...result, route:'个人原答案'};
   // A short, complete first-person introduction already in the student's
   // resume can be spoken verbatim. Never echo a contact block or a full CV.

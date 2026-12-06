@@ -35,10 +35,10 @@ function loadBaseline(name) {
 
 async function loadRuntime(baseline) {
   const collectorSource = baseline ? loadBaseline('questions.js') : readFileSync(resolve(__dirname, 'questions.js'), 'utf8');
-  const { QuestionCollector } = await import('data:text/javascript;base64,' + Buffer.from(collectorSource).toString('base64'));
+  const { QuestionCollector, uncertainSpeechTerm } = await import('data:text/javascript;base64,' + Buffer.from(collectorSource).toString('base64'));
   if (!baseline) {
     const { openStore } = require('./knowledge.cjs');
-    return { QuestionCollector, openStore, ...require('./common-bank.cjs') };
+    return { QuestionCollector, uncertainSpeechTerm, openStore, ...require('./common-bank.cjs') };
   }
   const target = { exports: {} };
   // 57ab1b5 的 knowledge.cjs 仅依赖 Node 内置模块。
@@ -181,10 +181,10 @@ async function evaluate(item, runtime, store, fixtures) {
   const retrievalMs = performance.now() - started;
   const common = runtime.findCommonAnswer?.(query);
   const answer = runtime.chooseAnswer?.(query, found, {
-    conditions: found.resolvedProject ? {project: found.resolvedProject} : {}, previous: previousQuestions.map(content => ({role:'user', content}))
+    conditions: found.resolvedProject ? {project: found.resolvedProject} : {}, previous: previousQuestions.map(content => ({role:'user', content})), uncertainTerm:runtime.uncertainSpeechTerm?.(last?.choices)
   }) ?? found;
   row.retrievalMs = rounded(retrievalMs);
-  row.route = last?.choices ? '术语澄清' : found.needsProjectClarification ? '项目澄清' :
+  row.route = found.needsProjectClarification ? '项目澄清' :
     answer.route ?? (answer.decision === 'direct' ? '个人原答案' : found.items.length ? '结合个人资料生成' : '模型生成');
   row.project = found.resolvedProject ?? null;
   if (found.needsProjectClarification) row.projectChoices = found.projectChoices ?? [];
@@ -291,7 +291,7 @@ async function main() {
         .map(name => [name, baseline ? createHash('sha256').update(loadBaseline(name)).digest('hex') : hashSource(name)])),
       scope: [
         '真实 QuestionCollector、内存 SQLite、现有检索和正式路由函数的离线组合。没有桌面窗口和云请求。',
-        '应用路由只适用于收集器已提交题目，漏提的问题用定稿直输单独测检索，见 querySource。术语澄清条目只记候选，桌面点击和补充说法需联测。',
+        '应用路由只适用于收集器已提交题目，漏提的问题用定稿直输单独测检索，见 querySource。术语用例记录自动判词与实际回答路由，桌面提交和后续补充另行联测。',
         'Top-3 分母为已固定的 20 条试用库覆盖的通用题改写和 22 条已知个人资料题。命中候选不代表口述生成正确。长尾通用题去模型路线单列。',
         '问数以唯一题目 ID 计，同题修订记录所有曾提交文本。问数通过不代表时机正确。暂时提交的旧题仍在 revisions 供检查。',
         '计时为已打开内存库中单次 store.search 开销，包含启动后首题。定时器与正在生成时接受修订为模拟。音频结束至可口述首句、IPC 和桌面取消与更新另验。',

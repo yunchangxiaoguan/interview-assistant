@@ -27,7 +27,7 @@ const briefInstruction = /^(?:只|直接|重点)?[讲说谈聊](?:实际|具体)
 const followup = /^(?:(?:具体|详细|深入)(?:一点|一些|点|些|讲讲|说说|解释)?|展开|补充(?:一下|一点)?)$/;
 const topicPhrase = /^(?:(?:[你您](?:们)?对|关于|对于|至于|把).+|[\w+#.-]+|.{1,60}(?:这(?:一)?(?:块|点|部分|方面)|的(?:理解|看法|认识)|这个(?:话题|问题|项目|方案)))$/i;
 const unfinishedLead = /(?:说的是|问的是|的意思是|知道|(?:讲|说|解释)(?:一?下)?|问我?|让我?|要求我|不需要|不用|不要|别|我(?:们)?(?:先|来|再|可以)?)$/;
-const topicChange = /^(?:(?:那|我们|现在)\s*)?(?:换(?:个|一个|一下)?(?:话题|问题|题目)|下(?:一)?(?:个问题|道题|题)|换一题)[，,。；;：:\s]*/;
+const topicChange = /^(?:(?:那么|那|我们|现在|接下来)[，,\s]*)*(?:换(?:个|一个|一道|一下)?(?:话题|问题|题目|题)|下(?:一)?(?:个问题|道题|题)|换一题)[，,。；;：:\s]*/;
 const correctionLead = /^(?:不对[，,。\s]*|等一下[，,。\s]+)?(?:我(?:是)?(?:问的是|想问的是|说的是)|我的意思是|(?:刚才|上一题)[^，,。]{0,10}(?:问错了|说错了|改成)|不对[，,。\s]+|(?:不是问|我不是问|改问|改成))/;
 const constraintLead = /^(?:再?补充(?:一(?:个|点))?(?:条件|限制)|再加(?:一(?:个|条))?(?:条件|限制)|还有一(?:个|条)(?:条件|限制)|[在于][^。！？!?]{1,65}情况下|(?:以及|并且|另外还要|顺便也说说))/;
 const linkedSubquestion = /^(?:为什么(?:要)?(?:用|选)(?:这个|这种|该)|(?:怎么|如何)(?:证明|验证)[^。！？!?]{0,28}(?:比另一个|这个|这种|该方案))/;
@@ -58,20 +58,53 @@ function confirmedPrompt(raw) {
   return { content, cancel: aside.index === 0 };
 }
 const reactWord = /\breact\b/gi;
-const hasReactWord = /\breact\b/i;
 const reactChoices = ['Agent 的 ReAct', '前端 React'];
 export const editSpeechTerm = '其他术语（手动修正）';
 const ragChoices = ['检索增强生成（RAG）', editSpeechTerm];
-const ragAlias = /二一\s*g\b/gi;
-const hasRagAlias = /二一\s*g\b/i;
-const ragCue = /\bRAG\b|检索增强|向量检索|召回|分块|知识库/i;
+const redisChoices = ['Redis', editSpeechTerm];
+const ragAlias = /二一\s*g\b|\brag\b/gi;
+const ragCue = /\bRAG\b|检索增强|向量检索|召回|分块|知识库/;
+const ragEnglishCue = /\b(?:retrieval[-\s]+augmented generation|vector search|rag\s+(?:pipeline|system|architecture|retrieval|workflow))\b/i;
 const ragNegative = /型号|(?:录制|上传|视频|音频|文件)(?:大小|容量|.{0,14}二一\s*g)|二一\s*g.{0,14}(?:上传|字节|大小|容量)/i;
-const agentCue = /\bagents?\b|智能体|工具(?:调用|返回|执行)|(?:调用|使用)工具|推理(?:与|和|加)行动|Reasoning\s+(?:and|&)\s+Acting/i;
-const frontendCue = /前端|组件|渲染|\b(?:useEffect|useState|JSX|React\s+Native|React\s+Router|Virtual\s+DOM|Hooks?)\b/i;
+const agentCue = /智能体|工具(?:调用|返回|执行)|(?:调用|使用)工具|推理(?:与|和|加)行动|\b(?:agents?|tools?[-\s]+(?:calls?|calling|results?|responses?|execution|use)|reasoning\s+(?:and|&)\s+acting)\b/i;
+const frontendCue = /前端|组件|渲染|\b(?:components?|(?:re-?)?render(?:s|ed|ing)?|front[-\s]?end|useEffect|useState|JSX|props|React\s+Native|React\s+Router|Virtual\s+DOM|Hooks?)\b/i;
+const reactAgentLabel = /(?:\bAgent\b|智能体)(?:\s*(?:里(?:面)?的?|中的?|的))?\s*$/i;
+const reactFrontendLabel = /前端(?:的)?\s*$/;
+const nameBeforeTerm = /(?:(?:产品|项目|应用|品牌|公司|网站|平台|服务|工具|人|软件)(?:的)?(?:名(?:称|字)?|(?:就)?叫(?:作|做)?)|名(?:称|字)?(?:就)?(?:叫(?:作|做)?|为|是)|命名为|叫[作做]|\b(?:named|called|name\s+is))$/i;
+const identifierBeforeTerm = /(?:(?:物料|零件|设备|库存)(?:的)?(?:编号|料号|编码|型号|代码)(?:为|是)?|(?:编号|序号|代号|料号|物料号|型号)(?:为|是)?|\b(?:part\s+(?:no\.?|number)|(?:material|item|product)\s+(?:code|number)|SKU)(?:\s+is)?)$/i;
+const nameAfterTerm = /^\s*[”」"'）)]?\s*(?:这(?:个|一款|位)?|那个|的)?(?:产品名|项目名|应用名|品牌名|公司名|网站名|平台名|工具名|人名|代号|专名|店名|商标|物料(?:号|编号|编码)|零件(?:号|编号)|编号|料号|型号)/;
+const termClauseBreak = /[，,。！？!?；;\n]/;
+
+function namedTerm(text, word, offset) {
+  const prefix = text.slice(0, offset).replace(/[“「"'：:（(\s]+$/, '');
+  return nameBeforeTerm.test(prefix) || identifierBeforeTerm.test(prefix) || nameAfterTerm.test(text.slice(offset + word.length));
+}
+
+function literalReact(text, word, offset) {
+  return namedTerm(text, word, offset) || /^\s+(?:to|when|if|quickly|slowly|differently)\b/i.test(text.slice(offset + word.length)) ||
+    /\b(?:does|did|should|would|will|can)\s+(?:the\s+|an?\s+)?(?:users?|people|customers?|humans?|agents?|they|we|you|it)\s+$/i.test(text.slice(0, offset));
+}
+
+function termClause(text, offset) {
+  return text.slice(0, offset).split(termClauseBreak).at(-1) + text.slice(offset).split(termClauseBreak, 1)[0];
+}
+
+function withoutLiteralReact(text) {
+  return text.replace(reactWord, (word, offset) => literalReact(text, word, offset) ? '' : word);
+}
+
 export function speechClarification(choices) {
-  return choices === reactChoices ? '您指的是 Agent 的 ReAct，还是前端 React？' : '您指的是检索增强生成（RAG），还是另一个术语？';
+  if (choices === reactChoices) return '您指的是 Agent 的 ReAct，还是前端 React？';
+  return `您指的是${choices[0]}，还是另一个术语？`;
+}
+export function uncertainSpeechTerm(choices) {
+  if (choices === reactChoices) return 'react';
+  if (choices === ragChoices) return 'rag';
+  if (choices === redisChoices) return 'redis';
+  return null;
 }
 function reactMeaning(text) {
+  text = withoutLiteralReact(text);
   const agent = agentCue.test(text);
   const frontend = frontendCue.test(text);
   if (agent && frontend) return 'mixed';
@@ -79,35 +112,70 @@ function reactMeaning(text) {
   return agent || /\bReAct\b/.test(text) ? reactChoices[0] : null;
 }
 
-// Local aliases need evidence near the utterance. The right-side transcript keeps provider text.
+// ponytail: Local aliases use lexical cues, with provider text retained separately.
 const speechAliases = [
-  { heard: /\b(?:lograph|lang\s+graph|langgraph)\b/gi, term: 'LangGraph', context: /\b(?:LangGraph|LangChain|StateGraph|Checkpointer|checkpoint|LangSmith)\b|状态图|条件边|图状态|图编排|节点.{0,10}(?:哪条边|和边|连边|审核|往下走)/i,
-    exclude: /(?:产品|品牌|公司|网站)(?:名|叫)|(?:这个|该)(?:产品|品牌|公司|网站)/ },
+  { heard: /\b(?:lograph|lang\s+graph|langgraph)\b/gi, term: 'LangGraph', context: /\b(?:LangGraph|LangChain|StateGraph|Checkpointer|checkpoint|LangSmith)\b|状态图|条件边|图状态|图编排|节点.{0,10}(?:哪条边|和边|连边|审核|往下走)/i },
   { heard: /\bre[\s-]+ranker\b/gi, term: 'reranker', context: /召回|重排|候选|打分|排序|文档|\bretrieval\b/i },
   { heard: /\br[\s.-]+r[\s.-]+f\b/gi, term: 'RRF', context: /融合|名次|排名|倒数|混合检索|\brank\b/i },
-  { heard: /\bm[\s.-]+c[\s.-]+p\b/gi, term: 'MCP', context: /工具|智能体|\b(?:Agent|Model Context Protocol)\b/i, exclude: /机房|消防|按钮/ },
-  { heard: /\bk[\s.-]+v\s+cache\b/gi, term: 'KV cache', context: /解码|注意力|推理|\b(?:token|transformer|attention|prefill)\b/i, exclude: /Redis|取值|键值/i }
+  { heard: /\bm[\s.-]+c[\s.-]+p\b/gi, term: 'MCP', context: /工具|智能体|协议|\b(?:MCP|Agent|Model Context Protocol)\b/i, exclude: /机房|消防|按钮/ },
+  { heard: /\bk[\s.-]+v\s+cache\b/gi, term: 'KV cache', context: /预填充|解码|注意力|推理|\b(?:token|transformer|attention|prefill)\b/i, exclude: /Redis|取值|键值/i },
+  { heard: /\breedies\b/gi, term: 'Redis', context: /技术栈|缓存|键值|持久化|主从复制|哨兵|过期策略|\b(?:cache|caching|TTL|key[-\s]+value|Redis|MySQL|PostgreSQL|MongoDB|Memcached|Redisson|Jedis|Lettuce|Spring\s*Boot|Fast\s*API|Kafka)\b/i, ambiguity: redisChoices },
+  // These ASR spellings also occur as names and ordinary words. Require a cache operation in the same clause.
+  { heard: /\brees\b(?=\s+in front of (?:mysql|postgres(?:ql)?)\b)/gi, term:'Redis', sameClause:true, context:/\b(?:session lookups?|cache|caching|key[- ]value)\b/i },
+  { heard: /\bree['’]s cash\b/gi, term:'Redis cache', sameClause:true, context:/\b(?:evict|expire|invalidate)\w*\b[^,;.!?]{0,55}\b(?:sessions?|keys?|entries)\b/i }
 ];
+const termContinuation = /^(?:那|再|接着|还有|以及|刚才|它|这(?:个|种|项|时)|展开|补充|具体|详细|深入|举(?:个|一个)|如果|假设|假如)/;
+const reactReply = /^(?:就是|指的是)?\s*(?:前端(?:的)?(?:\s*React)?|(?:Agent|智能体)(?:的)?(?:\s*ReAct)?|工具调用|工具返回|ReAct)[，,。？！?!\s]*$/i;
+
+function hasTermEvidence(text) {
+  return reactMeaning(text) || ragCue.test(text) || ragEnglishCue.test(text) ||
+    speechAliases.some(({ context, exclude }) => !exclude?.test(text) && context.test(text));
+}
+
 export function resolveSpeechTerms(text, previous = '', choice = null) {
+  if (previous && topicChange.test(confirmedPrompt(text).content)) previous = '';
   const local = reactMeaning(text);
-  const meaning = choice || local || reactMeaning(previous);
-  const hasReact = hasReactWord.test(text);
-  const agentName = /((?:\bAgent\b|智能体)(?:\s*(?:里|的))?\s*)react\b/gi;
-  const frontName = /(前端\s*)react\b/gi;
-  const explicitlyBoth = /\bReAct\b/.test(text) && /\bReact\b/.test(text);
-  const labeledBoth = [...text.matchAll(agentName)].length > 0 && [...text.matchAll(frontName)].length > 0;
-  let question = text;
-  if (labeledBoth) question = question.replace(agentName, '$1ReAct').replace(frontName, '$1React');
-  else if (!explicitlyBoth && hasReact && meaning === reactChoices[0]) question = question.replace(reactWord, 'ReAct');
-  else if (!explicitlyBoth && hasReact && meaning === reactChoices[1]) question = question.replace(reactWord, frontendCue.test(text) ? 'React' : '前端 React');
-  for (const { heard, term, context, exclude } of speechAliases) {
-    if (!exclude?.test(text) && (context.test(text) || context.test(previous))) question = question.replace(heard, term);
+  const reactNames = withoutLiteralReact(text);
+  const explicitlyBoth = /\bReAct\b/.test(reactNames) && /\bReact\b/.test(reactNames);
+  let ambiguousReact = false;
+  let question = text.replace(reactWord, (word, offset) => {
+    if (literalReact(text, word, offset)) return word;
+    const prefix = text.slice(0, offset);
+    if (reactAgentLabel.test(prefix)) return 'ReAct';
+    if (reactFrontendLabel.test(prefix)) return 'React';
+    if (explicitlyBoth && (word === 'ReAct' || word === 'React')) return word;
+    const nearby = local === 'mixed' ? reactMeaning(termClause(text, offset)) : local;
+    const meaning = reactChoices.includes(choice) ? choice : nearby || local || reactMeaning(previous);
+    if (meaning === reactChoices[0]) return 'ReAct';
+    if (meaning === reactChoices[1]) return frontendCue.test(text) ? 'React' : '前端 React';
+    if (word === 'ReAct') return word;
+    ambiguousReact = true;
+    return word;
+  });
+  let otherChoices = null;
+  for (const { heard, term, context, exclude, ambiguity, sameClause } of speechAliases) {
+    const supported = context.test(text) || (!sameClause && !exclude?.test(previous) && context.test(previous));
+    if (!supported && !ambiguity) continue;
+    question = question.replace(heard, (word, offset, source) => {
+      if (namedTerm(source, word, offset) || exclude?.test(termClause(source, offset)) || (sameClause && !context.test(termClause(source, offset)))) return word;
+      if (supported || (ambiguity && choice === term)) return term;
+      if (choice !== editSpeechTerm) otherChoices ??= ambiguity;
+      return word;
+    });
   }
-  const ambiguousReact = hasReact && !explicitlyBoth && !labeledBoth && (!meaning || meaning === 'mixed');
-  const rag = choice === ragChoices[0] || (choice !== ragChoices[1] && !ragNegative.test(text) && (ragCue.test(text) || ragCue.test(previous)));
-  if (rag) question = question.replace(ragAlias, 'RAG');
-  const ambiguousRag = !choice && hasRagAlias.test(text) && !ragNegative.test(text) && !rag;
-  return { question, choices: ambiguousReact ? reactChoices : ambiguousRag ? ragChoices : null };
+  let ambiguousRag = false;
+  question = question.replace(ragAlias, (word, offset, source) => {
+    if (word === 'RAG' || namedTerm(source, word, offset) || ragNegative.test(termClause(source, offset))) return word;
+    const ordinaryNoun = /^rag$/i.test(word) && /\b(?:a|the|this|that|some|wet|dirty|old|clean|damp|dry)\s+$/i.test(source.slice(0, offset)) &&
+      !/^\s+(?:pipeline|system|application|architecture|retrieval|workflow)\b/i.test(source.slice(offset + word.length));
+    if (ordinaryNoun) return word;
+    const ragEvidence = ragCue.test(text) || ragEnglishCue.test(text) ||
+      (!ragNegative.test(previous) && (ragCue.test(previous) || ragEnglishCue.test(previous)));
+    if (choice === ragChoices[0] || (choice !== ragChoices[1] && ragEvidence)) return 'RAG';
+    ambiguousRag = choice !== ragChoices[1];
+    return word;
+  });
+  return { question, choices: ambiguousReact ? reactChoices : ambiguousRag ? ragChoices : otherChoices };
 }
 
 // ASR can insert a space or a pause even inside “讲 / 一下”. Match a reading
@@ -239,11 +307,15 @@ export class QuestionCollector {
   }
   clear() {
     this.segments = new Map(); this.pending = new Map();
-    this.pendingSince = null; this.lastSubmittedAt = null; this.lastTurn = null;
+    this.pendingSince = null; this.lastSubmittedAt = null; this.lastTurn = null; this.termContext = null;
   }
   _discardPending(entries = this.pending) {
     // Drop whole groups: trimming their beginnings could remove a negation.
     for (const [id, entry] of entries) {
+      if (entry.final && topicChange.test(entry.text)) {
+        this.lastSubmittedAt = null;
+        this.termContext = '';
+      }
       entry.discarded = true; entry.text = ''; this.pending.delete(id);
     }
     this.pendingSince = this.pending.values().next().value?.receivedAt ?? null;
@@ -260,8 +332,9 @@ export class QuestionCollector {
   chooseTerm(id, revision, choice) {
     const last = this.lastTurn;
     if (last?.id !== id || last.revision !== revision || !last.choices?.includes(choice)) return null;
-    const { question } = resolveSpeechTerms(last.question, '', choice);
-    return this.lastTurn = { ...last, question, revision: last.revision + 1, choice, choices: null };
+    const { question, choices } = resolveSpeechTerms(last.question, '', choice);
+    if (hasTermEvidence(question)) this.termContext = question;
+    return this.lastTurn = { ...last, question, revision: last.revision + 1, choice, choices };
   }
   accept(t, now = this.now(), { reviseSubmitted = false, speechEnd = null } = {}) {
     this._expire(now);
@@ -351,15 +424,17 @@ export class QuestionCollector {
     const gap = Number.isFinite(first.providerStartMs) && Number.isFinite(lastFragment?.providerEndMs)
       ? first.providerStartMs - lastFragment.providerEndMs : first.receivedAt - this.lastSubmittedAt;
     const meaning = reactMeaning(text);
-    const clarifiedReact = last?.choices === reactChoices && reactChoices.includes(meaning) &&
-      (correctionLead.test(text) || hasReactWord.test(text) || /^(?:就是|指的是)?(?:前端|智能体|工具调用|工具返回)[，,。？！?!\s]*$/.test(text));
-    const clarifiedRag = last?.choices === ragChoices && ragCue.test(text) &&
-      (correctionLead.test(text) || /^(?:就是|指的是)?\s*(?:RAG|检索增强(?:生成)?)[。？！?!\s]*$/i.test(text));
-    const clarification = clarifiedReact ? meaning : clarifiedRag ? ragChoices[0] : null;
+    const clarifiedReact = last?.choices === reactChoices && gap <= 8000 && reactChoices.includes(meaning) &&
+      (correctionLead.test(text) || reactReply.test(text));
+    const clarifiedRag = last?.choices === ragChoices && gap <= 8000 &&
+      ((correctionLead.test(text) && ragCue.test(text)) || /^(?:就是|指的是)?\s*(?:RAG|检索增强(?:生成)?)[。？！?!\s]*$/i.test(text));
+    const clarifiedRedis = last?.choices === redisChoices && gap <= 8000 && /^(?:就是|指的是)?\s*Redis[。？！?!\s]*$/i.test(text);
+    const clarification = clarifiedReact ? meaning : clarifiedRag ? ragChoices[0] : clarifiedRedis ? redisChoices[0] : null;
     const revises = last && (first.revises === last.id || clarification ||
       (gap <= 8000 && (correctionLead.test(text) || constraintLead.test(text))) ||
       (gap <= 2500 && linkedSubquestion.test(text)));
-    const hasContext = !resetTopic && (recent || !!previous);
+    const previousContext = resetTopic ? '' : recent ? this.termContext : this.termContext === null ? previous : '';
+    const hasContext = !resetTopic && (recent || !!previousContext);
     if (!revises && !recognitionParts(entries).some(part => isQuestion(part, hasContext))) {
       if (incoming.length < this.pending.size) this._discardPending(incoming);
       return null;
@@ -373,9 +448,12 @@ export class QuestionCollector {
     }
     const combined = segments.map(entry => entry.text).join(' ').replace(topicChange, '');
     const revisedChoice = clarification || (revises && !meaning ? last.choice : null);
-    const { question, choices } = resolveSpeechTerms(combined, resetTopic ? '' : last?.question || previous, revisedChoice);
+    const { question, choices } = resolveSpeechTerms(combined, previousContext, revisedChoice);
+    const followsTopic = !resetTopic && (revises || termContinuation.test(text) || termContinuation.test(requestBody(text)));
+    this.termContext = hasTermEvidence(question) ? question : followsTopic ? previousContext : '';
     const id = revises ? last.id : incoming[0][0];
-    this.lastTurn = { id, revision: revises ? last.revision + 1 : 1, question, choices, resetTopic: resetTopic || !!(revises && last.resetTopic),
+    const rawQuestion = segments.map(entry => entry.rawText).join(' ');
+    this.lastTurn = { id, revision: revises ? last.revision + 1 : 1, question, rawQuestion, choices, resetTopic: resetTopic || !!(revises && last.resetTopic),
       choice: revisedChoice, segments };
     for (const [key, entry] of incoming) {
       entry.submitted = true; entry.turnId = id; this.pending.delete(key);

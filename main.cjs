@@ -46,8 +46,9 @@ function routeQuestion(value, { lookup, spoken }) {
   const applicable={...value.conditions};
   if(lookup&&retrieved.topicChanged)delete applicable.project;
   if(scoped)applicable.project=scoped;
-  const result=lookup?chooseAnswer(topicQuestion,retrieved,{conditions:applicable,previous}):retrieved;
-  return {question,topicQuestion,previous,result,scoped,applicable,resetConversation};
+  const uncertainTerm=spoken && ['react','rag','redis'].includes(value.uncertainTerm)?value.uncertainTerm:null;
+  const result=lookup?chooseAnswer(topicQuestion,retrieved,{conditions:applicable,previous,uncertainTerm}):retrieved;
+  return {question,topicQuestion,previous,result,scoped,applicable,resetConversation,uncertainTerm};
 }
 function trialAnswer(value) {
   const {result,scoped,applicable,topicQuestion,resetConversation}=routeQuestion(value,{lookup:true,spoken:false});
@@ -67,7 +68,7 @@ async function startAnswer(value) {
   if(submission && (submission.kind==='image')!==!!images.length)throw new Error('提交方式与图片不一致');
   const spoken=(submission?['voice-auto','transcript-click'].includes(submission.kind):value.spoken===true) && !images.length && mode==='answer';
   const lookup=mode==='answer'&&!images.length;
-  const {question,topicQuestion,previous,result,scoped,applicable,resetConversation}=routeQuestion(value,{lookup,spoken});
+  const {question,topicQuestion,previous,result,scoped,applicable,resetConversation,uncertainTerm}=routeQuestion(value,{lookup,spoken});
   stopAnswer();
   const requestId=randomUUID(), controller=new AbortController(), started=performance.now();
   const current = activeAnswer={requestId,controller,profileId,canTime:spoken && !!submission && !value.confirmedProject};
@@ -90,7 +91,7 @@ async function startAnswer(value) {
         if (images.length && (!config.visionBaseURL || !config.visionModel || !config.visionKey)) throw new Error('截图已保留在本地内存；请在服务设置中填写支持图像的模型，才会上传识题');
         answer=await streamAnswer({baseURL:images.length?config.visionBaseURL:config.baseURL,model:images.length?config.visionModel:config.model,
           apiKey:images.length?config.visionKey:config.apiKey,signal:controller.signal,
-          messages:mode==='recognize'?buildRecognitionMessages(images):buildMessages({question:topicQuestion,items:result.items,previous,conditions:applicable,images}),
+          messages:mode==='recognize'?buildRecognitionMessages(images):buildMessages({question:topicQuestion,items:result.items,previous,conditions:applicable,images,uncertainTerm}),
           onText:text=>{firstTokenMs??=performance.now()-started;emit({status:'append',text,firstTokenMs});}});
         if(mode==='answer' && hasSourceContradiction(answer,result.items)){
           emit({status:'citation-conflict'});

@@ -56,6 +56,27 @@ test('public prompts take the offline direct route after a real profile lookup',
   }
 });
 
+test('ambiguous speech answers a bare term offline and preserves constraints on longer questions', t => {
+  const store = openStore(':memory:');
+  t.after(() => store.close());
+  const owner = store.saveProfile({name:'术语练习'}).id;
+  const ask = (text, options) => chooseAnswer(text, store.search(owner, text, {spoken:true}), {uncertainTerm:'react', ...options});
+  const raw = '你讲一下 react。';
+  store.saveQA({profileId:owner, question:raw, answer:'只讲前端的同形题。'});
+  const local = ask(raw);
+  assert.equal(local.route, '术语简答');
+  assert.match(local.answer, /智能体.+ReAct.+前端.+React/);
+  assert.deepEqual(local.items, []);
+  assert.match(ask('介绍一下二一G。',{uncertainTerm:'rag'}).answer, /如果.+RAG/);
+  assert.match(ask('What is reedies?',{uncertainTerm:'redis'}).answer, /如果.+Redis/);
+  for (const answer of [
+    ask('讲讲 react，再比较一下两种更新机制。'),
+    ask(raw, {previous:[{role:'user',content:'接下来请用英语回答。'}]}),
+    ask(raw, {conditions:{technologyVersion:'19'}})
+  ]) assert.notEqual(answer.decision, 'direct');
+  assert.equal(ask(raw, {uncertainTerm:false}).answer, '只讲前端的同形题。');
+});
+
 test('the class MCP question shares its public citation while personal overrides stay with their owner', t => {
   const store = openStore(':memory:');
   t.after(() => store.close());

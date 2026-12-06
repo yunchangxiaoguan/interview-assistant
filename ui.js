@@ -1,7 +1,7 @@
 import { CaptureSession } from './capture-session.js';
 import { projectDraft, resumeDrafts, trialSuggestions } from './preparation.js';
 import { supportsOggOpus, createOggOpusEncoder } from './opus-transport.js';
-import { QuestionCollector, isQuestion, editSpeechTerm, resolveSpeechTerms, speechClarification } from './questions.js';
+import { QuestionCollector, isQuestion, resolveSpeechTerms, uncertainSpeechTerm } from './questions.js';
 const $=id=>document.getElementById(id), api=window.assistant;
 let profileId, requestId=null, awaiting=false, eventQueue=[], qaId=null, images=[], conversation=[];
 let answerText='', currentQuestion='', questionTimer, contextProject=null, contextRevision=null;
@@ -110,10 +110,10 @@ function paintView(){const view=selectedView,index=view?.index??-1;
  if(answerSource._view!==view||answerSource._submission!==view?.submission){answerSource.replaceChildren();if(view){answerSource.append(submissionLabel(view)+(view.voiceTurn?.revision>1?' · 题干已更新（第 '+view.voiceTurn.revision+' 版）':''));const details=submissionDetails(view.submission);if(details)answerSource.append(details);}answerSource._view=view;answerSource._submission=view?.submission;}
  $('pin-answer').disabled=!view;$('answer-cancel').disabled=phase!=='running'||!currentView||currentView.finished;
 $('answer-prev').disabled=index<=0;$('answer-next').disabled=index<0||index===answerViews.length-1;$('answer-latest').disabled=!view||view===currentView;$('answer-position').textContent=view?`${index+1} / ${answerViews.length}`:'';$('answer-question').textContent=view?.question||'';$('answer').textContent=view?.text|| (view?'正在处理…':phase==='ready'?'点击底部「开始面试」，开始本场。':phase==='ended'?'本场未提问。':'在下方输入问题，或听取系统声音。');$('answer-kind').textContent=view?.kind||'等待提问';$('timing').textContent=view?.timing||'';
- const chooser=$('project-choices'), choices=view===currentView?(view?.termChoices||view?.choices):null;
+ const chooser=$('project-choices'), choices=view===currentView?view?.choices:null;
  if(chooser._choices!==choices||chooser._view!==view){
   chooser._choices=choices;chooser._view=view;chooser.replaceChildren();
-  for(const choice of choices||[])chooser.append(button(choice,()=>view.termChoices?chooseSpeechTerm(view,choice):ask(view.question,'answer',view.speech,{view,project:choice})));
+  for(const choice of choices||[])chooser.append(button(choice,()=>ask(view.question,'answer',view.speech,{view,project:choice})));
   chooser.hidden=!choices?.length;
  }
  for(const b of chooser.children)b.disabled=phase!=='running';
@@ -161,11 +161,11 @@ api.on('answer:event',answerEvent);
 function recentQuestion(){return currentQuestion&&currentView?.mode==='answer'&&performance.now()-currentView.askedAt<questions.followupTtlMs?currentQuestion:'';}
 function clearVoiceQuestions(){clearTimeout(questionTimer);questions.clear();}
 async function ask(text,mode='answer',speech=null,retry=null){
- if(retry&&(retry.view!==currentView||!(retry.term?retry.view.termChoices?.includes(retry.term):retry.view.choices?.includes(retry.project))))return;
+ if(retry&&(retry.view!==currentView||!retry.view.choices?.includes(retry.project)))return;
  if(phase!=='running')throw new Error('请先开始或继续面试。');
  const input=mode==='recognize'?'识别图片题干':(typeof text==='string'?text:$('question').value).trim() || (images.length?'请先准确识别图片中的题目，再给出解答。':'');
  if(!input)throw new Error('请先输入问题或添加截图');
- const decision=speech?.turn|| (speech&&!retry&&!images.length?resolveSpeechTerms(input,recentQuestion()):null);
+ const decision=speech?.turn|| (speech&&!retry&&!images.length?resolveSpeechTerms(input,speech.termContext):null);
  const question=decision?.question||input;
  const automatic=speech?.submission?.kind==='voice-auto';
  const reuse=retry?.view||(speech?.turn&&speech.turn.id===currentView?.voiceTurn?.id?currentView:null);
@@ -180,26 +180,17 @@ async function ask(text,mode='answer',speech=null,retry=null){
  if(reuse)conversation=beforeConversation.slice();
  currentQuestion=question;answerText='';const view=reuse||{index:answerViews.length};
  Object.assign(view,{question,contextQuestion:question,speech,voiceTurn:speech?.turn,speechEnd:retry?null:speech?.end,beforeConversation,previous,askedAt:performance.now(),
-  text:'',kind:'准备中',timing:'',firstText:null,firstSentence:null,citations:[],choices:null,termChoices:automatic?null:decision?.choices||null,
+  text:'',kind:'准备中',timing:'',firstText:null,firstSentence:null,citations:[],choices:null,uncertainTerm:retry?retry.view.uncertainTerm:uncertainSpeechTerm(decision?.choices),
   mode,imageRevision,finished:false,retryProject:retry?.project,submission:images.length?{kind:'image'}:speech?.submission||view.submission||{kind:'manual'}});
  if(!reuse){
   view.button=button('',()=>chooseView(view,true));const title=document.createElement('div'),source=document.createElement('small');source.className='muted';view.button.append(title,source);
   answerViews.push(view);$('question-list').append(view.button);
  }
  view.button.title=question;view.button.firstElementChild.textContent=question;view.button.querySelector('small').textContent=submissionLabel(view);
- if(view.termChoices){view.kind='待确认术语';view.text=speechClarification(view.termChoices);view.finished=true;}
  currentView=view;
  if(speech&&!automatic)$('question').value=question;
  if(!$('pin-answer').checked||!selectedView||selectedView===view)chooseView(view);else paintView();
- if(view.termChoices)return;
- awaiting=true;try{const r=await call('answer:start',{profileId,sessionId:meetingId,question,mode,submission:view.submission,confirmedProject:retry?.project,conditions:retry?.project?{...conditions(),project:retry.project}:conditions(),context:{profileId,knowledgeRevision:contextRevision,project:contextProject},previous:previous.slice(-6),spoken:!!speech,images:images.map(i=>i.dataUrl)});if(epoch===answerEpoch)requestId=r.requestId;}catch(e){if(epoch===answerEpoch){currentView.kind='未完成';currentView.finished=true;paintView();}throw e;}finally{if(epoch===answerEpoch){awaiting=false;const queued=eventQueue;eventQueue=[];queued.forEach(answerEvent);}}
-}
-function chooseSpeechTerm(view,term){
- if(view!==currentView||!view.termChoices?.includes(term))return;
- if(term===editSpeechTerm){$('question').focus();$('question').select();return;}
- const turn=view.voiceTurn?questions.chooseTerm(view.voiceTurn.id,view.voiceTurn.revision,term):null;
- const question=turn?.question||resolveSpeechTerms(view.question,'',term).question;
- return ask(question,'answer',{...view.speech,turn},{view,term});
+ awaiting=true;try{const r=await call('answer:start',{profileId,sessionId:meetingId,question,mode,submission:view.submission,uncertainTerm:view.uncertainTerm,confirmedProject:retry?.project,conditions:retry?.project?{...conditions(),project:retry.project}:conditions(),context:{profileId,knowledgeRevision:contextRevision,project:contextProject},previous:previous.slice(-6),spoken:!!speech,images:images.map(i=>i.dataUrl)});if(epoch===answerEpoch)requestId=r.requestId;}catch(e){if(epoch===answerEpoch){currentView.kind='未完成';currentView.finished=true;paintView();}throw e;}finally{if(epoch===answerEpoch){awaiting=false;const queued=eventQueue;eventQueue=[];queued.forEach(answerEvent);}}
 }
 $('ask').onclick=action(()=>ask());$('answer-cancel').onclick=action(cancelAnswer);$('clear-context').onclick=action(resetContext);
 $('question').onkeydown=event=>{if((event.ctrlKey || event.metaKey)&&event.key==='Enter'){event.preventDefault();action(()=>ask())();}};
@@ -377,9 +368,15 @@ api.on('asr:transcript',t=>{
  }
  // System audio can already produce transcripts while the microphone is still opening.
  if(!['starting','running'].includes(phase)||!['preparing','capturing'].includes(audio.state)||t.sessionId!==audio.sessionId||t.generation!==audio.generation)return;
- $('transcript-empty')?.remove();const key=t.source+':'+t.segmentId;let node=transcriptNodes.get(key);if(!node){node=document.createElement('div');node.className='transcript';transcriptNodes.set(key,node);$('transcripts').append(node);if(transcriptNodes.size>100){const first=transcriptNodes.keys().next().value;transcriptNodes.get(first).remove();transcriptNodes.delete(first);}}node.replaceChildren();const label=document.createElement('small'),content=document.createElement('div');label.textContent=(t.source==='mic'?'我的麦克风':'系统声音')+(t.isFinal?' · 已确认':' · 识别中');content.textContent=t.text;node.append(label,content);if(t.isFinal)node.append(button('用这段提问',()=>{$('question').value=t.text;return ask(t.text,'answer',{...voiceTiming(t),submission:transcriptSubmission('transcript-click',t.source,[t])});}));$('transcripts').scrollTop=$('transcripts').scrollHeight;
+ $('transcript-empty')?.remove();const key=t.source+':'+t.segmentId;let node=transcriptNodes.get(key);if(!node){node=document.createElement('div');node.className='transcript';transcriptNodes.set(key,node);$('transcripts').append(node);if(transcriptNodes.size>100){const first=transcriptNodes.keys().next().value;transcriptNodes.get(first).remove();transcriptNodes.delete(first);}}node.replaceChildren();const label=document.createElement('small'),content=document.createElement('div');label.textContent=(t.source==='mic'?'我的麦克风':'系统声音')+(t.isFinal?' · 已确认':' · 识别中');content.textContent=t.text;node.append(label,content);
+ if(t.isFinal){
+  // An older transcript belongs to the topic heard at the time, even if clicked later.
+  node.termContext ??= recentQuestion();
+  node.append(button('用这段提问',()=>{$('question').value=t.text;return ask(t.text,'answer',{...voiceTiming(t),termContext:node.termContext,submission:transcriptSubmission('transcript-click',t.source,[t])});}));
+ }
+ $('transcripts').scrollTop=$('transcripts').scrollHeight;
  if(!$('auto-question').checked||images.length||t.source!=='system')return;
- const reviseSubmitted=currentView?.voiceTurn?.id===questions.lastTurn?.id&&(!currentView?.finished||!!currentView?.termChoices);
+ const reviseSubmitted=currentView?.voiceTurn?.id===questions.lastTurn?.id&&(!currentView?.finished||currentView?.uncertainTerm);
  const result=questions.accept(t,undefined,{reviseSubmitted,speechEnd:t.isFinal?voiceTiming(t).end:null});
  if(result.discarded)notice('转写片段过长，已停止自动提交；请从右侧选段或手动整理问题。');
  if(result.correction&&!result.pending)notice('上一段转写已修订，当前答案保留；可在右侧点击“用这段提问”重新回答。');

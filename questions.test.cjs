@@ -503,6 +503,139 @@ test('spoken React clarification completes the same turn and retains both origin
   }
 });
 
+test('literal words and identifiers stay verbatim even beside technical cues or after a technical question', async () => {
+  const { resolveSpeechTerms } = await modulePromise;
+  const context = 'Agent 的 ReAct 调用工具时，知识库向量检索和 Redis 缓存分别做什么？';
+  for (const text of [
+    'How did the Agent team react to the news?',
+    'What did you clean with a rag?',
+    '智能体用工具查物料编号 M C P，库存还能查到吗？',
+    'Agent 项目名叫 react，知识库项目名为 a rag，前端怎么排版？',
+    '技术栈里有一个工具叫 ReEdies，它有缓存吗？',
+    '缓存服务的名字就叫 reedies，请保留这个拼写。',
+    '产品名「lograph」要出现在 LangChain 文档的什么位置？',
+    '知识库上传一个二一G 的文件，怎么分片上传？'
+  ]) assert.deepEqual(resolveSpeechTerms(text, context), { question: text, choices: null }, text);
+  assert.deepEqual(resolveSpeechTerms('工具查物料编号 M C P，智能体通过 M C P 怎样发现工具？'), {
+    question: '工具查物料编号 M C P，智能体通过 MCP 怎样发现工具？', choices: null
+  });
+  assert.deepEqual(resolveSpeechTerms('技术栈用了 MySQL 和 reedies ，缓存怎么过期？'), {
+    question: '技术栈用了 MySQL 和 Redis ，缓存怎么过期？', choices: null
+  });
+  assert.equal(resolveSpeechTerms('那 reedies 呢？', '项目用了 Redis 做缓存吗？').question, '那 Redis 呢？');
+  assert.deepEqual(resolveSpeechTerms('reedies 怎么用？'), { question: 'reedies 怎么用？', choices: ['Redis', '其他术语（手动修正）'] });
+  assert.equal(resolveSpeechTerms('How would a rag pipeline use vector search?').question, 'How would a RAG pipeline use vector search?');
+  assert.deepEqual(resolveSpeechTerms('Agent 负责工具调用，前端这边 react 的 props 怎么传？'), {
+    question: 'Agent 负责工具调用，前端这边 React 的 props 怎么传？', choices: null
+  });
+  assert.deepEqual(resolveSpeechTerms('Agent 和前端都在这个系统里，react 是怎么用的？', '刚才讲的是前端 React'), {
+    question: 'Agent 和前端都在这个系统里，react 是怎么用的？', choices: ['Agent 的 ReAct', '前端 React']
+  });
+});
+
+test('English provider finals and manually selected transcript use current domain and topic cues', async () => {
+  const { QuestionCollector, resolveSpeechTerms } = await modulePromise;
+  // Paraformer final captured with synthetic input in interview-validation-0106/asr-compare.json.
+  const providerFinal = 'How would you connect fast api, reedies and Kafka to a langchain rag pipeline in Python? ';
+  const expected = 'How would you connect fast api, Redis and Kafka to a langchain RAG pipeline in Python?';
+  const q = new QuestionCollector({ now: () => 0 });
+  q.accept(segment('paraformer', providerFinal));
+  assert.equal(q.flush(650), expected);
+  assert.equal(q.lastTurn.rawQuestion, providerFinal);
+  assert.equal(q.lastTurn.choices, null);
+  assert.deepEqual(resolveSpeechTerms(providerFinal), { question: expected + ' ', choices: null });
+  assert.deepEqual(resolveSpeechTerms('How do you set the cache TTL in reedies?'), {
+    question: 'How do you set the cache TTL in Redis?', choices: null
+  });
+  const agent = 'How does the agent use react for tool calling?';
+  const frontend = 'Why does ReAct render components that use JSX and hooks?';
+  assert.deepEqual(resolveSpeechTerms(agent, frontend), {
+    question: 'How does the agent use ReAct for tool calling?', choices: null
+  });
+  assert.deepEqual(resolveSpeechTerms(frontend, agent), {
+    question: 'Why does React render components that use JSX and hooks?', choices: null
+  });
+  const literal = 'How did you react to the news?';
+  assert.deepEqual(resolveSpeechTerms(literal, agent), { question: literal, choices: null });
+  for (const text of ['好，接下来我们换个话题，讲讲 react。', '不用回答刚才的问题，下一题，讲讲 react。']) {
+    assert.deepEqual(resolveSpeechTerms(text, agent), { question: text, choices: ['Agent 的 ReAct', '前端 React'] });
+  }
+});
+
+test('database cache operations disambiguate two observed English ASR spellings while names, cash and part numbers stay literal', async () => {
+  const {resolveSpeechTerms} = await modulePromise;
+  const database = 'Why put Rees in front of MySQL for session lookups?';
+  const cache = "When do we evict stale keys from ree's cash?";
+  assert.equal(resolveSpeechTerms(database).question, database.replace('Rees','Redis'));
+  assert.equal(resolveSpeechTerms(cache).question, cache.replace("ree's cash",'Redis cache'));
+  for (const text of [
+    'The part number is reedies seven and the record is stored in MySQL.',
+    'Ask Rees to review the MySQL cache.',
+    "How much is Ree's cash worth?",
+    'How did the agent react yesterday?',
+    'The project is named Rees in front of MySQL for session lookups.'
+  ]) assert.deepEqual(resolveSpeechTerms(text, database), {question:text,choices:null});
+});
+
+test('term evidence survives a natural follow-up and stops at independent, expired or switched topics', async () => {
+  const { QuestionCollector } = await modulePromise;
+  const agent = 'Agent 的 ReAct 怎样根据工具返回决定下一步？';
+  const q = new QuestionCollector({ now: () => 0, ttlMs: 3000, followupTtlMs: 7000 });
+  const speak = (id, text, at, previous) => {
+    q.accept(segment(id, text), at);
+    return q.flush(at + 650, previous);
+  };
+  speak('base', agent, 0);
+  assert.equal(speak('example', '再具体一点。', 1500), '再具体一点。');
+  assert.equal(speak('follow', '那 react 呢？', 3000), '那 ReAct 呢？');
+  speak('unrelated', '为什么需要线程池？', 4500);
+  assert.equal(speak('unknown', '讲讲 react。', 6000, agent), '讲讲 react。');
+  const ambiguous = q.lastTurn;
+  assert.equal(ambiguous.choices?.length, 2);
+  assert.equal(speak('front', 'React 的 props 怎么传给子组件？', 7500), 'React 的 props 怎么传给子组件？');
+  assert.equal(q.lastTurn.id, 'front');
+  assert.equal(q.lastTurn.revision, 1);
+  assert.equal(speak('reset', '接下来我们换个话题，讲讲 react。', 9000), '讲讲 react。');
+  assert.equal(q.lastTurn.resetTopic, true);
+  assert.equal(q.lastTurn.choices?.length, 2);
+  assert.equal(q.lastTurn.rawQuestion, '接下来我们换个话题，讲讲 react。');
+
+  speak('base2', agent, 10500);
+  assert.equal(speak('marker', '下一题。', 12000), null);
+  assert.equal(speak('after-marker-expired', '讲讲 react。', 15500, agent), '讲讲 react。');
+  assert.equal(q.lastTurn.choices?.length, 2);
+  speak('base3', agent, 17000);
+  assert.equal(speak('after-context-expired', '讲讲 react。', 25000, agent), '讲讲 react。');
+  assert.equal(q.lastTurn.choices?.length, 2);
+});
+
+test('a spoken Redis clarification updates the same question without a selection', async () => {
+  const { QuestionCollector } = await modulePromise;
+  const q = new QuestionCollector({ now: () => 0 });
+  q.accept(segment('term', '讲讲 reedies。'));
+  assert.equal(q.flush(650), '讲讲 reedies。');
+  assert.equal(q.lastTurn.choices?.[0], 'Redis');
+  q.accept(segment('clarification', 'Redis。'), 1500);
+  assert.equal(q.flush(2150), '讲讲 Redis。 Redis。');
+  assert.equal(q.lastTurn.id, 'term');
+  assert.equal(q.lastTurn.choices, null);
+  assert.equal(q.lastTurn.rawQuestion, '讲讲 reedies。 Redis。');
+});
+
+test('normalized questions keep every provider final and its revision', async () => {
+  const { QuestionCollector } = await modulePromise;
+  const q = new QuestionCollector({ now: () => 0 });
+  const first = ' 好的，技术栈是 MySQL 和 reedies。 ';
+  const second = ' 缓存用了什么过期策略？ ';
+  q.accept(segment('stack', first, { revision: 2 }));
+  q.accept(segment('ask', second, { revision: 4 }), 220);
+  assert.equal(q.flush(870), '技术栈是 MySQL 和 Redis。 缓存用了什么过期策略？');
+  assert.equal(q.lastTurn.rawQuestion, [first, second].join(' '));
+  assert.deepEqual(q.lastTurn.segments.map(({ segmentId, revision, rawText }) => [segmentId, revision, rawText]), [
+    ['stack', 2, first], ['ask', 4, second]
+  ]);
+});
+
 test('LangGraph and RAG aliases only change the answer question with supporting evidence', async () => {
   const { QuestionCollector, resolveSpeechTerms } = await modulePromise;
   assert.equal(resolveSpeechTerms('lograph 怎么处理异常？').question, 'lograph 怎么处理异常？');
