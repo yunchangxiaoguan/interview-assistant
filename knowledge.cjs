@@ -406,7 +406,9 @@ function openStore(dbPath) {
   }
   function publicDoc(row) { return { id: row.id, profileId: row.profile_id, title: row.title, text: row.text, format: row.format, sourceName: row.source_name, hash: row.hash, revision: row.revision }; }
   function remove(table, profileId, recordId) { profile(profileId); existing(table, profileId, recordId); return transaction(() => { db.prepare(`DELETE FROM ${table} WHERE id=? AND profile_id=?`).run(recordId, profileId); if (table !== 'history') bump(profileId); return true; }); }
+  const reviews = require('./review.cjs').openReviews(db);
   const api = {
+    reviews,
     listProfiles: () => db.prepare('SELECT id,name,revision AS knowledgeRevision FROM profiles ORDER BY rowid').all(),
     saveProfile(value) {
       object(value); const name = text(value.name, '人物名称', 100).trim();
@@ -416,6 +418,7 @@ function openStore(dbPath) {
     },
     deleteProfile(profileId) {
       profile(profileId);
+      reviews.checkRemoval(profileId);
       db.prepare('DELETE FROM profiles WHERE id=?').run(profileId);
       if (cachedProfile === profileId) clearLexicalCache();
       return true;
@@ -678,7 +681,7 @@ function openStore(dbPath) {
     },
     listHistory(profileId) { profile(profileId); return db.prepare('SELECT * FROM history WHERE profile_id=? ORDER BY rowid DESC').all(profileId).map(row => ({ id: row.id, profileId: row.profile_id, createdAt: row.created_at, ...JSON.parse(row.data) })); },
     deleteHistory: (profileId, recordId) => remove('history', profileId, recordId),
-    close() { clearLexicalCache(); db.close(); }
+    close() { try { reviews.interrupt(); } finally { clearLexicalCache(); db.close(); } }
   };
   return api;
 }
