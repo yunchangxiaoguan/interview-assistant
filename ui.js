@@ -271,7 +271,7 @@ const audio=new CaptureSession({beforeCapture:async identity=>{
  $('audio-status').textContent=s.message || ({capturing:'正在采集',preparing:'正在准备',paused:'已暂停',ended:'已结束'}[s.state]||s.state);
  for(const source of ['system','mic']){const state=s.sources[source];$(source+'-level').value=state?.level||0;$(source+'-ready').textContent=state?.firstFrame?'已收到音频':state?.state==='waiting-first-frame'?'等待首帧':'未采集';}
  if(!manual&&['starting','running','paused'].includes(phase)){
-  if(s.state==='capturing'&&phase==='starting'){setPhase('running');paintView();}
+  if(s.state==='capturing'&&phase==='starting'){setPhase('running');paintView();scheduleVoiceQuestion();}
   if(['paused','error'].includes(s.state)&&phase!=='paused'){setPhase('paused');if(s.state==='error')notice(s.message||'音频采集失败，请检查设备并点击「继续」重试。');}
  }
  if(['paused','ended','error'].includes(s.state)){closeEncoders();clearTimeout(questionTimer);questions.clear();call('asr:stop').catch(()=>{});if(!interruptedAudio)cancelAnswer().catch(()=>{});}
@@ -363,7 +363,8 @@ api.on('asr:transcript',t=>{
    ms:Math.max(0,(timed?t.sourceCaptureStartMs+t.providerStartMs:performance.now())-review.origin),
    question:t.source==='system' && isQuestion(t.text,true)});
  }
- if(phase!=='running'||!['preparing','capturing'].includes(audio.state)||t.sessionId!==audio.sessionId||t.generation!==audio.generation)return;
+ // System audio can already produce transcripts while the microphone is still opening.
+ if(!['starting','running'].includes(phase)||!['preparing','capturing'].includes(audio.state)||t.sessionId!==audio.sessionId||t.generation!==audio.generation)return;
  $('transcript-empty')?.remove();const key=t.source+':'+t.segmentId;let node=transcriptNodes.get(key);if(!node){node=document.createElement('div');node.className='transcript';transcriptNodes.set(key,node);$('transcripts').append(node);if(transcriptNodes.size>100){const first=transcriptNodes.keys().next().value;transcriptNodes.get(first).remove();transcriptNodes.delete(first);}}node.replaceChildren();const label=document.createElement('small'),content=document.createElement('div');label.textContent=(t.source==='mic'?'我的麦克风':'系统声音')+(t.isFinal?' · 已确认':' · 识别中');content.textContent=t.text;node.append(label,content);if(t.isFinal)node.append(button('用这段提问',()=>{$('question').value=t.text;return ask(t.text,'answer',{...voiceTiming(t),submission:transcriptSubmission('transcript-click',t.source,[t])});}));$('transcripts').scrollTop=$('transcripts').scrollHeight;
  if(!$('auto-question').checked||images.length||t.source!=='system')return;
  if(questions.startsNewTopic(t)&&questions.pending.size){
@@ -375,7 +376,7 @@ api.on('asr:transcript',t=>{
  const result=questions.accept(t,undefined,{reviseSubmitted,speechEnd:t.isFinal?voiceTiming(t).end:null});
  if(result.discarded)notice('转写片段过长，已停止自动提交；请从右侧选段或手动整理问题。');
  if(result.correction&&!result.pending)notice('上一段转写已修订，当前答案保留；可在右侧点击“用这段提问”重新回答。');
- if(result.pending!==undefined)scheduleVoiceQuestion();
+ if(result.pending!==undefined&&phase==='running')scheduleVoiceQuestion();
 });
 
 function renderImages(){$('images').replaceChildren();$('recognize-images').disabled=phase!=='running'||!images.length;images.forEach((image,index)=>{const box=document.createElement('div');box.className='image-item';const img=document.createElement('img');img.src=image.dataUrl;img.alt=`待提交截图 ${index+1}`;img.tabIndex=0;img.onclick=()=>{$('image-preview').src=image.dataUrl;$('image-dialog').showModal();};img.onkeydown=e=>{if(e.key==='Enter')img.click();};const controls=document.createElement('div');controls.className='image-tools';const left=button('←',()=>{[images[index-1],images[index]]=[images[index],images[index-1]];imageRevision++;renderImages();});left.disabled=index===0;left.title='向前移动';const right=button('→',()=>{[images[index+1],images[index]]=[images[index],images[index+1]];imageRevision++;renderImages();});right.disabled=index===images.length-1;right.title='向后移动';controls.append(left,right,button('移除',()=>{images.splice(index,1);imageRevision++;renderImages();}));box.append(img,controls);$('images').append(box);});}
