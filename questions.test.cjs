@@ -81,6 +81,90 @@ test('real spoken prompts submit exactly once across partials and repeated final
   }
 });
 
+test('spoken instructions carry their topic in either order without a question mark', async () => {
+  const { QuestionCollector } = await modulePromise;
+  for (const text of [
+    '讲一下你对mcp的理解', '讲下你对 MCP 的理解', '你对 MCP 的理解，展开讲一下',
+    '举一个你用 MCP 的例子', '那麻烦你具体说下索引失效的情况', '你对缓存的理解展开讲讲',
+    '关于事务隔离，你讲一下', '检索这块，你再具体讲一讲', '举个你们做工具调用的案例',
+    '不用锁怎么保证一致性', '说下你是怎样做数据清洗的。', '举个例子说明你是怎么选模型的。',
+    '为什么需要缓存呢？', '我们应该如何验证召回呢？', '我该怎么排查缓存故障？',
+    '我们先从 RAG 开始，你如何评估召回率？', '不用讲索引类型，你会怎么验证效果？',
+    '面试官说：“举个例子。”你怎么理解这句话？', '讲一下，你对 MCP 的理解。',
+    '请解释一下：MCP 协议。', '说说，缓存的淘汰策略。', '讲一下。你对 MCP 的理解。'
+  ]) {
+    const q = new QuestionCollector({ now: () => 0 });
+    q.accept(segment('ask', text));
+    assert.equal(q.flush(q.waitMs()), text, text);
+    assert.equal(q.flush(2500), null);
+  }
+});
+
+test('a composed follow-up needs context even if ASR adds a question mark', async () => {
+  const { QuestionCollector } = await modulePromise;
+  for (const text of ['那你再展开讲讲', '那，你能再具体说说吗？', '麻烦您再举一个例子', '能不能再展开讲一下？', '举个具体的例子。']) {
+    const q = new QuestionCollector({ now: () => 0 });
+    q.accept(segment('alone', text)); assert.equal(q.flush(2000), null, text);
+    q.clear(); q.accept(segment('base', '介绍一下工具调用')); assert.ok(q.flush(1100));
+    q.accept(segment('follow', text), 2000); assert.equal(q.flush(3100), text);
+    q.accept(segment('stale', text), 64000); assert.equal(q.flush(65100), null);
+    q.clear(); q.accept(segment('reset', '换个话题，' + text));
+    assert.equal(q.flush(2000, '上一个话题'), null);
+  }
+});
+
+test('ASR pauses inside an instruction wait for its object and preserve the recorded fragments', async () => {
+  const { QuestionCollector } = await modulePromise;
+  for (const fragments of [
+    ['讲', '一下你对 MCP 的理解'], ['讲，', ' 一下你对', 'MCP 的', '理解。'],
+    ['讲一下你对', '缓存', '的理解'], ['讲下你的', '项目经历'],
+    ['举一个', '你用过的', '例子'], ['举一个你用索引', '排查延迟的例子'],
+    ['你对事务的理解。', '展开讲一下。'], ['讲一下，', '你对 MCP 的理解。'],
+    ['请解释一下：', 'MCP 协议。'], ['说说。', '缓存的淘汰策略。']
+  ]) {
+    const q = new QuestionCollector({ now: () => 0 });
+    for (const [i, text] of fragments.entries()) {
+      const at = i * 1800;
+      q.accept(segment(String(i), text), at);
+      if (i < fragments.length - 1) {
+        assert.equal(q.flush(at + 1600), null, text);
+        if (i === 0 && !text.includes('事务')) assert.equal(q.waitMs(at + 1600), null, text);
+      }
+    }
+    const due = (fragments.length - 1) * 1800 + 1600;
+    assert.equal(q.flush(due), fragments.map(text => text.trim()).join(' '), fragments.join('/'));
+    assert.deepEqual(q.lastTurn.segments.map(entry => entry.rawText), fragments);
+    assert.equal(q.flush(due + 1000), null);
+  }
+});
+
+test('requests quoted, negated or spoken as a candidate answer never start a turn', async () => {
+  const { QuestionCollector } = await modulePromise;
+  for (const fragments of [
+    ['讲一下'], ['讲下你对'], ['我来讲下我对 MCP 的理解'], ['那我再展开讲讲。'],
+    ['我先说下，为什么当时用了缓存。'], ['举个例子，我用 MCP 接过检索工具。'], ['举个例子。我用过这个方法。'],
+    ['你不用讲下为什么这么做'], ['请不要举一个你用 MCP 的例子。'],
+    ['刚才面试官说，讲下你对缓存的理解。'], ['面试官问我：“你怎么做的？”'],
+    ['老师让我，', '讲一下你对索引的理解。'], ['你先不用。', '举一个你用缓存的例子。'],
+    ['那我先，', '讲下为什么这么选。'], ['分析结果显示服务恢复正常。']
+  ]) {
+    const q = new QuestionCollector({ now: () => 0 });
+    q.accept(segment('base', '介绍一下缓存')); q.flush(1050);
+    for (const [i, text] of fragments.entries()) {
+      q.accept(segment(String(i), text), 2000 + i * 1500);
+      assert.equal(q.flush(3100 + i * 1500), null, fragments.join('/'));
+    }
+    assert.equal(q.lastTurn.id, 'base');
+  }
+  const q = new QuestionCollector({ now: () => 0 });
+  q.accept(segment('mic', '讲下你对 MCP 的理解', { source: 'mic' }));
+  assert.equal(q.flush(1100), null); assert.equal(q.pending.size, 0);
+  q.accept(segment('ask', '怎么用索引？')); q.flush(650);
+  q.accept(segment('example', '举个例子。'), 1000);
+  q.accept(segment('answer', '我在项目里用过组合索引。'), 1300);
+  assert.equal(q.flush(2200), null);
+});
+
 test('live segments retain the complete spoken project prompt until every segment is final', async () => {
   const { QuestionCollector } = await modulePromise;
   const q = new QuestionCollector({ now: () => 0 });
@@ -161,6 +245,89 @@ test('greetings and audio checks remain transcription only, even around a retain
   assert.equal(q.accept(segment('ask','好的，你会怎么降低延迟？', {revision:2})).correction,false);
   q.accept(segment('technical','能听清远场语音的模型如何降低延迟？'));
   assert.equal(q.flush(),'能听清远场语音的模型如何降低延迟？');
+});
+
+test('explicit cancellations and examples stay in transcription while interview constraints remain in the question', async () => {
+  const { QuestionCollector, isQuestion } = await modulePromise;
+  for (const text of ['不用回答，讲一下你对 MCP 的理解只是举例。', '这道题先不用回答，Redis 是什么只是个例子。',
+    '麦克风有声音吗？这里有回声吗？', '现在话筒正常吗？我这边有没有回音？']) {
+    const q = new QuestionCollector({now: () => 0});
+    q.accept(segment('quiet', text));
+    assert.equal(isQuestion(text), false, text);
+    assert.equal(q.flush(1500), null, text);
+    assert.equal(q.pending.size, 0, text);
+  }
+  const q = new QuestionCollector({now: () => 0});
+  q.accept(segment('canceled', '解释一下 MCP。'), 0);
+  q.accept(segment('stop', '这题不用回答。'), 280);
+  q.accept(segment('quoted', '说说你对 MCP 的理解，我只是举例。'), 420);
+  assert.equal(q.flush(1500), null);
+  q.accept(segment('new', '不用回答刚才的问题，下一题，说下 Redis 的持久化。'), 2200);
+  assert.equal(q.flush(2850), '说下 Redis 的持久化。');
+  assert.equal(q.lastTurn.segments[0].rawText, '不用回答刚才的问题，下一题，说下 Redis 的持久化。');
+  for (const text of ['不用讲原理，讲实现', '不用回答定义，直接讲实现', '麦克风回声怎么消除？']) {
+    q.accept(segment(text, text), 3200);
+    assert.equal(q.flush(4600), text);
+  }
+  q.clear();
+  q.accept(segment('condition', '不用讲原理。'), 0);
+  q.accept(segment('ask', '讲实现'), 300);
+  assert.equal(q.flush(1350), '不用讲原理。 讲实现');
+});
+
+test('adjacent independently phrased finals keep their own turn and final segment revisions', async () => {
+  const { QuestionCollector } = await modulePromise;
+  const q = new QuestionCollector({now: () => 0});
+  q.accept(segment('a', '介绍一下 MCP'), 0);
+  q.accept(segment('b', '介绍一下', {isFinal: false}), 280);
+  assert.equal(q.waitMs(1000), null);
+  q.accept(segment('a', '讲一下 MCP 的接入方式。', {revision: 2}), 450);
+  q.accept(segment('b', '介绍一下 Redis', {revision: 2}), 500);
+  q.accept(segment('c', '换个话题，讲讲模型量化。'), 600);
+  assert.equal(q.waitMs(600), 500);
+  assert.equal(q.flush(1100), '讲一下 MCP 的接入方式。');
+  assert.equal(q.lastTurn.segments[0].revision, 2);
+  assert.equal(q.flush(1550), '介绍一下 Redis');
+  assert.equal(q.lastTurn.id, 'b');
+  assert.equal(q.flush(1550), '讲讲模型量化。');
+  assert.equal(q.lastTurn.resetTopic, true);
+  assert.equal(q.pending.size, 0);
+  assert.equal(q.flush(2000), null);
+});
+
+test('adjacent compound instructions and pending questions with conditions stay in one turn', async () => {
+  const { QuestionCollector } = await modulePromise;
+  const q = new QuestionCollector({now: () => 0});
+  for (const [first, next] of [
+    ['解释一下 MCP。', '然后说说它的权限设计。'],
+    ['讲一下怎么做评测。', '举一个实际业务的例子。'],
+    ['说说如何控制超时，如果外部接口始终返回空', '这时候能不能根据证据状态提前退出？'],
+    ['解释一下检索增强生成，先假设模型权重完全动不了', '具体该怎么降低知识库漏召回？'],
+  ]) {
+    q.clear(); q.accept(segment('first', first), 0); q.accept(segment('next', next), 280);
+    assert.equal(q.flush(1400), first + ' ' + next);
+    assert.deepEqual(q.lastTurn.segments.map(entry => entry.segmentId), ['first', 'next']);
+    assert.equal(q.pending.size, 0);
+  }
+});
+
+test('topic switches keep completed updates but discard abandoned and partial prompts', async () => {
+  const { QuestionCollector } = await modulePromise;
+  const q = new QuestionCollector({now: () => 0});
+  q.accept(segment('base', '解释一下向量数据库。'), 0);
+  assert.equal(q.flush(650), '解释一下向量数据库。');
+  q.accept(segment('filter', '补充一个条件，只说权限过滤。'), 900);
+  q.accept(segment('new', '换个话题，讲一下模型量化。'), 1180);
+  assert.equal(q.flush(1550), '解释一下向量数据库。 补充一个条件，只说权限过滤。');
+  assert.equal(q.lastTurn.revision, 2);
+  assert.equal(q.flush(1830), '讲一下模型量化。');
+  q.clear();
+  q.accept(segment('abandoned', '讲一下你对', {isFinal:false}), 0);
+  q.accept(segment('switch', '换个话', {isFinal:false}), 280);
+  q.accept(segment('switch', '换个话题，说下 Redis 的持久化。', {revision:2}), 560);
+  assert.equal(q.flush(1210), '说下 Redis 的持久化。');
+  assert.equal(q.lastTurn.segments.length, 1);
+  assert.deepEqual(q.accept(segment('abandoned', 'Agent 的理解。', {revision:2}), 1300), {});
 });
 
 test('personal statements and microphone speech do not independently submit', async () => {

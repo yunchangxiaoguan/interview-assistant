@@ -8,7 +8,7 @@ const { createMainWindow, installScreenshotHandlers } = require('./desktop.cjs')
 const { installCapturePermissions } = require('./capture-main.cjs');
 const { openStore, submissionInput, validateFirstSentenceMs } = require('./knowledge.cjs');
 const { openSettings } = require('./settings.cjs');
-const { streamAnswer, buildMessages, buildRecognitionMessages } = require('./providers.cjs');
+const { streamAnswer, buildMessages, buildRecognitionMessages, hasSourceContradiction } = require('./providers.cjs');
 const { chooseAnswer, entries: commonQuestions } = require('./common-bank.cjs');
 
 const selfTest = process.argv.includes('--self-test') || process.argv.includes('--integrated-check') || process.argv.includes('--vision-check');
@@ -40,15 +40,18 @@ function routeQuestion(value, { lookup, spoken }) {
     confirmedProject:lookup?value.confirmedProject:undefined,
     previousQuestions:lookup?previous.filter(p=>p.role==='user'&&p.content.length<=8000).slice(-3).map(p=>p.content):[]});
   const scoped=lookup&&retrieved.resolvedProject;
-  const switchProject=!!scoped&&previous.length>0&&value.context?.project!==scoped;
-  if(switchProject)previous=[];
-  const applicable=scoped?{...value.conditions,project:scoped}:value.conditions;
-  const result=lookup?chooseAnswer(question,retrieved,{conditions:applicable,previous}):retrieved;
-  return {question,previous,result,scoped,applicable,switchProject,validContext};
+  const topicQuestion=lookup&&retrieved.topicQuestion||question;
+  const resetConversation=!validContext||!!(lookup&&retrieved.topicChanged)||!!(scoped&&previous.length&&value.context?.project!==scoped);
+  if(resetConversation)previous=[];
+  const applicable={...value.conditions};
+  if(lookup&&retrieved.topicChanged)delete applicable.project;
+  if(scoped)applicable.project=scoped;
+  const result=lookup?chooseAnswer(topicQuestion,retrieved,{conditions:applicable,previous}):retrieved;
+  return {question,topicQuestion,previous,result,scoped,applicable,resetConversation};
 }
 function trialAnswer(value) {
-  const {result,scoped,applicable,switchProject,validContext}=routeQuestion(value,{lookup:true,spoken:false});
-  return {...result,project:scoped||null,conditions:applicable||{},resetConversation:!validContext||switchProject};
+  const {result,scoped,applicable,topicQuestion,resetConversation}=routeQuestion(value,{lookup:true,spoken:false});
+  return {...result,project:scoped||null,conditions:applicable,topicQuestion,resetConversation};
 }
 async function startAnswer(value) {
   if(!value) throw new Error('请输入有效的问题');
@@ -64,7 +67,7 @@ async function startAnswer(value) {
   if(submission && (submission.kind==='image')!==!!images.length)throw new Error('提交方式与图片不一致');
   const spoken=(submission?['voice-auto','transcript-click'].includes(submission.kind):value.spoken===true) && !images.length && mode==='answer';
   const lookup=mode==='answer'&&!images.length;
-  const {question,previous,result,scoped,applicable,switchProject}=routeQuestion(value,{lookup,spoken});
+  const {question,topicQuestion,previous,result,scoped,applicable,resetConversation}=routeQuestion(value,{lookup,spoken});
   stopAnswer();
   const requestId=randomUUID(), controller=new AbortController(), started=performance.now();
   const current = activeAnswer={requestId,controller,profileId,canTime:spoken && !!submission && !value.confirmedProject};
@@ -73,12 +76,13 @@ async function startAnswer(value) {
   setImmediate(async()=>{
     let answer='',firstTokenMs=null;
     try {
+      const context={topicQuestion,topicChanged:!!(lookup&&result.topicChanged),project:scoped||null,resetConversation};
       if(lookup && result.needsProjectClarification){
-        emit({status:'clarify',knowledgeRevision:result.knowledgeRevision,choices:result.projectChoices||[]});
+        emit({status:'clarify',...context,choices:result.projectChoices||[]});
         return; // No provider call, and no unanswered question written to history.
       }
       emit({status:'start',citations:mode==='recognize'?[]:result.items,decision:images.length?'image':result.decision,
-        route:lookup?result.route:null,project:scoped||null,resetConversation:switchProject});
+        route:lookup?result.route:null,...context});
       if (lookup && result.decision==='direct') {
         answer=result.answer; firstTokenMs=performance.now()-started; emit({status:'append',text:answer,firstTokenMs});
       } else {
@@ -86,8 +90,12 @@ async function startAnswer(value) {
         if (images.length && (!config.visionBaseURL || !config.visionModel || !config.visionKey)) throw new Error('截图已保留在本地内存；请在服务设置中填写支持图像的模型，才会上传识题');
         answer=await streamAnswer({baseURL:images.length?config.visionBaseURL:config.baseURL,model:images.length?config.visionModel:config.model,
           apiKey:images.length?config.visionKey:config.apiKey,signal:controller.signal,
-          messages:mode==='recognize'?buildRecognitionMessages(images):buildMessages({question,items:result.items,previous,conditions:applicable,images}),
+          messages:mode==='recognize'?buildRecognitionMessages(images):buildMessages({question:topicQuestion,items:result.items,previous,conditions:applicable,images}),
           onText:text=>{firstTokenMs??=performance.now()-started;emit({status:'append',text,firstTokenMs});}});
+        if(mode==='answer' && hasSourceContradiction(answer,result.items)){
+          emit({status:'citation-conflict'});
+          return;
+        }
       }
       if (!valid()) return;
       if(mode==='answer')store.saveHistory({profileId,sessionId,question,answer,requestId,submission,firstSentenceMs:current.firstSentenceMs,
@@ -160,6 +168,29 @@ async function boot() {
   handle('qa:import',v=>{stopAnswer();return store.commitQAImport(v);});
   handle('knowledge:search',v=>store.search(v.profileId,v.question,{conditions:v.conditions||{}}));
   handle('common:list',()=>commonQuestions);
+  handle('review:begin',v=>{
+    if (process.platform !== 'win32' || v?.consent !== true) throw Error('请先确认本场知情录制');
+    store.reviews.begin(v); return true;
+  });
+  ipcMain.on('review:event',(event,v)=>{
+    if (!trusted(event)) return;
+    try { store.reviews.accept(v); }
+    catch (e) {
+      try { store.reviews.interrupt(); } catch {}
+      send('review:error',{sessionId:v?.sessionId,message:'本场录制写入失败：'+e.message});
+    }
+  });
+  handle('review:finish',v=>{store.reviews.finish(v.sessionId,v.ms);return true;});
+  handle('review:list',owner=>store.reviews.list(owner));
+  handle('review:delete',v=>{store.reviews.remove(v.profileId,v.sessionId);return true;});
+  handle('review:export',async({profileId,sessionId})=>{
+    if (!store.reviews.list(profileId).some(s=>s.id===sessionId)) throw Error('未找到当前人物的录制场次');
+    const chosen=await dialog.showSaveDialog(win,{title:'导出本场复盘包',defaultPath:'面试复盘-'+sessionId.slice(0,8)+'.zip',filters:[{name:'复盘包',extensions:['zip']}]});
+    if(chosen.canceled)return null;
+    await store.reviews.export(profileId,sessionId,chosen.filePath,store.listHistory(profileId));
+    return {file:chosen.filePath};
+  });
+  win.webContents.on('render-process-gone',()=>store?.reviews.interrupt());
   handle('history:list',v=>store.listHistory(v));
   handle('history:delete',v=>store.deleteHistory(v.profileId,v.id));
   handle('settings:get',()=>settings.get());
@@ -180,11 +211,11 @@ async function boot() {
     stopASR();
     if(!v || typeof v.sessionId!=='string' || !Number.isInteger(v.generation) || !Array.isArray(v.sources) || !v.sources.length || v.sources.some(s=>!['system','mic'].includes(s)))throw new Error('采集会话无效');
     const {createASR,resolveASRURL}=require('./asr.cjs');
-    const asrConfig=settings.secrets(),apiKey=asrConfig.asrKey;if(!apiKey)throw new Error('未找到百炼语音识别密钥');
+    const asrConfig=settings.secrets(),apiKey=asrConfig.asrKey;if(!apiKey)throw new Error('请在「服务设置 → 语音识别」中配置百炼密钥');
     const epoch=asrEpoch;
     try {
       await Promise.all([...new Set(v.sources)].map(async source=>{
-        const asr=createASR({apiKey,url:resolveASRURL(asrConfig.asrBaseURL),model:'paraformer-realtime-v2',format:v.format||'pcm',
+        const asr=createASR({apiKey,url:resolveASRURL(asrConfig.asrBaseURL),model:asrConfig.asrModel,format:v.format||'pcm',
           onTranscript:t=>{if(epoch===asrEpoch)send('asr:transcript',t);},onStatus:s=>{if(epoch===asrEpoch)send('asr:status',{source,...s});}});
         recognizers.set(source,asr);
         await asr.start({sessionId:v.sessionId,generation:v.generation,source});
