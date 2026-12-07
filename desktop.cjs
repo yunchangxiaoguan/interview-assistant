@@ -1,4 +1,5 @@
 'use strict';
+const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 
@@ -39,9 +40,35 @@ function secureWindow(options, preload) {
   return win;
 }
 
-function createMainWindow({ preload, html, skipTaskbar = false }) {
+const windowOpacityLevels = [100, 90, 80, 70, 60, 50, 40];
+
+function openWindowOpacity(file) {
+  if (process.platform !== 'win32') return null;
+  let percent = 100;
+  try {
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (windowOpacityLevels.includes(saved)) percent = saved;
+  } catch { /* A missing or unreadable preference starts at full opacity. */ }
+  return {
+    get percent() { return percent; },
+    levels: windowOpacityLevels,
+    set(win, next) {
+      if (!windowOpacityLevels.includes(next)) throw new Error('请选择有效的窗口不透明度。');
+      if (next === percent) return;
+      try {
+        fs.writeFileSync(file + '.tmp', JSON.stringify(next));
+        fs.renameSync(file + '.tmp', file);
+      } catch { throw new Error('无法保存窗口不透明度，请检查本地数据目录。'); }
+      win.setOpacity(next / 100);
+      percent = next;
+    }
+  };
+}
+
+function createMainWindow({ preload, html, skipTaskbar = false, opacityPercent = 100 }) {
   const win = secureWindow({ width: 1360, height: 900, minWidth: 980, minHeight: 640,
     title: '面试助手 · 本地验证', backgroundColor: '#10151f', autoHideMenuBar: true, skipTaskbar }, preload);
+  if (opacityPercent !== 100 && process.platform === 'win32') win.setOpacity(opacityPercent / 100);
   win.once('ready-to-show', () => { if (!win.isDestroyed()) win.show(); });
   win.loadFile(html);
   return win;
@@ -182,4 +209,4 @@ function installScreenshotHandlers({ ipcMain, globalShortcut, getWindow, preload
   }
   return { dispose, startCapture, cancelCapture, shortcutRegistered };
 }
-module.exports = { createMainWindow, installScreenshotHandlers, mapRegionToPixels, createTaskGate };
+module.exports = { createMainWindow, openWindowOpacity, installScreenshotHandlers, mapRegionToPixels, createTaskGate };

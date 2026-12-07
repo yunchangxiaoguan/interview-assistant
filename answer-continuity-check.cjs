@@ -1,0 +1,150 @@
+'use strict';
+// Run with electron . --self-test --continuity-check. The model streams use loopback HTTP.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const http = require('node:http');
+const path = require('node:path');
+const { setTimeout: sleep } = require('node:timers/promises');
+
+exports.run = async ({app, win, store, settings}) => {
+ const requests = new Map(), checks = [];
+ const server = http.createServer(async (req,res) => {
+  let body = '';
+  for await(const chunk of req)body+=chunk;
+  const {messages}=JSON.parse(body);
+  const question=messages.at(-1).content.split('当前问题：').at(-1).trim();
+  res.writeHead(200,{'Content-Type':'text/event-stream'});res.flushHeaders();
+  requests.set(question,{messages,res});
+ });
+ const secrets=settings.secrets;
+ const out=path.join(__dirname,'artifacts','answer-continuity-check.json');
+ const js=code=>win.webContents.executeJavaScript(code,true), q=JSON.stringify;
+ const get=id=>`document.getElementById(${q(id)})`;
+ const text=id=>js(`${get(id)}.textContent`);
+ const click=id=>js(`(()=>{const b=${get(id)};if(!b?.checkVisibility()||b.disabled)throw Error('Unavailable: '+b?.id);b.click()})()`);
+ const snapshot=()=>js('window.continuityEvents');
+ const list=`[...document.querySelectorAll('#question-list button')]`;
+ const titles=()=>js(`${list}.map(b=>b.title)`);
+ const select=question=>js(`${list}.find(b=>b.title===${q(question)}).click()`);
+ const phase=state=>wait(()=>js(`document.body.dataset.sessionState===${q(state)}`),state);
+ const submit=(question,shortcut=false)=>js(`${get('question')}.value=${q(question)};${shortcut?`${get('question')}.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',ctrlKey:true}))`:`${get('ask')}.click()`}`);
+ const answer=(content,kind)=>wait(async()=>await text('answer')===content&&await text('answer-kind')===kind,kind+' '+content);
+ const stream=question=>wait(()=>requests.get(question),'model request '+question);
+ const send=(request,content)=>request.res.write('data: '+q({choices:[{delta:{content}}]})+'\n\n');
+ const done=request=>request.res.end('data: [DONE]\n\n');
+ const late=(event,extra={})=>win.webContents.send('answer:event',{...event,status:'append',text:'迟到数据不能出现在任何答案中。',...extra});
+ async function wait(check,label){
+  const until=Date.now()+8000;
+  while(Date.now()<until){const result=await check();if(result)return result;await sleep(30);}
+  throw new Error('Timed out: '+label);
+ }
+ async function begin(){await click('enter-meeting');await phase('ready');await click('audio-start');await phase('running');}
+ async function leave(){await click('leave-meeting');await click('end-confirm');await phase('outside');}
+ const finish=(request,content)=>{send(request,content);done(request);};
+ const previous=request=>request.messages.slice(1,-1);
+ try{
+  await new Promise((resolve,reject)=>{server.once('error',reject);server.listen(0,'127.0.0.1',resolve);});
+  settings.secrets=()=>({baseURL:`http://127.0.0.1:${server.address().port}`,model:'synthetic',apiKey:'synthetic'});
+  await wait(()=>js('document.body.dataset.ready==="true"'),'renderer ready');
+  assert.equal(store.listProfiles().length,1);
+  const owner=store.listProfiles()[0].id, history=(profile=owner)=>store.listHistory(profile);
+  assert.equal(history().length,0);
+  await js("window.continuityEvents=[];window.assistant.on('answer:event',e=>window.continuityEvents.push(e));true");
+  await click('session-manual');await begin();
+
+  const a='合成链路题甲',b='合成链路题乙',c='合成顺序追问题丙';
+  await submit(a);const first=await stream(a);send(first,'甲首段。');await answer('甲首段。','回答中');
+  await click('pin-answer');await submit(b,true);const second=await stream(b);
+  assert.deepEqual(previous(second),[{role:'user',content:a}]);
+  send(second,'乙首段。');await select(b);await answer('乙首段。','回答中');
+  await select(a);assert.equal(await js(`${get('pin-answer')}.checked`),true);
+  send(second,'乙尾段。');done(second);
+  const savedSecond=await wait(()=>history().find(row=>row.question===b),'second history');
+  assert.deepEqual(history().map(row=>row.question),[b]);
+  assert.equal(first.res.destroyed,false);
+  assert.equal(await text('answer'),'甲首段。');
+  await click('answer-latest');await answer('乙首段。乙尾段。','回答完成');
+  assert.match(await text('timing'),/提交到首段数据 .* · 提交到完成 /);
+  await select(a);finish(first,'甲尾段。');await answer('甲首段。甲尾段。','回答完成');
+  assert.match(await text('timing'),/提交到首段数据 .* · 提交到完成 /);
+  const [stillSecond,savedFirst]=history();assert.equal(stillSecond.requestId,savedSecond.requestId);
+  assert.equal(savedFirst.question,a);assert.equal(savedFirst.sessionId,savedSecond.sessionId);assert.notEqual(savedFirst.requestId,savedSecond.requestId);
+  assert.deepEqual((await snapshot()).filter(e=>e.status==='done').map(e=>e.requestId),[savedSecond.requestId,savedFirst.requestId]);
+  await click('answer-latest');await submit(c);const followup=await stream(c);
+  assert.deepEqual(previous(followup),[{role:'user',content:a},{role:'assistant',content:'甲首段。甲尾段。'},
+   {role:'user',content:b},{role:'assistant',content:'乙首段。乙尾段。'}]);
+  finish(followup,'丙完成。');await answer('丙完成。','回答完成');
+  checks.push('甲乙交错，乙先完成。按题回看和固定正常，历史按请求分别保存，后续关联上文按甲乙提交顺序。');
+
+  await click('clear-context');
+  const clarify='那你具体负责哪一块？',projects=['仓储项目','客服项目'];
+  for(const project of projects)store.saveQA({profileId:owner,question:clarify,answer:project+'合成职责。',conditions:{project}});
+  await submit(clarify);await wait(async()=>await text('answer-kind')==='待确认项目','project choices');
+  const other='合成并行手动问题';await submit(other);const independent=await stream(other);send(independent,'并行草稿。');
+  await answer('并行草稿。','回答中');await select(clarify);
+  await js(`Array.from(${get('project-choices')}.children).find(b=>b.textContent===${q(projects[1])}).click()`);
+  await answer('客服项目合成职责。','回答完成');assert.equal((await titles()).filter(title=>title===clarify).length,1);
+  assert.equal(history().find(row=>row.question===clarify).conditions.project,projects[1]);
+  assert.equal(independent.res.destroyed,false);
+  await click('answer-latest');await answer('并行草稿。','回答中');
+
+  const extra='合成选择性取消题';await submit(extra);const stoppable=await stream(extra);
+  send(stoppable,'将保留的部分。');await answer('将保留的部分。','回答中');
+  const extraEvent=(await snapshot()).find(e=>e.text==='将保留的部分。');
+  await click('answer-cancel');await answer('将保留的部分。','已停止');
+  await wait(()=>stoppable.res.destroyed,'selected stream closes');late(extraEvent);
+  assert.equal(independent.res.destroyed,false);assert.equal(history().some(row=>row.question===extra),false);
+  await select(other);finish(independent,'并行尾段。');await answer('并行草稿。并行尾段。','回答完成');
+  checks.push('从旧题回看确认项目，重用原题。停止只影响选中的一题，部分输出保留，迟到片段被丢弃。');
+
+  const ending='合成场次取消题';await submit(ending);const endStream=await stream(ending);await click('answer-latest');
+  send(endStream,'本场最后一段。');await answer('本场最后一段。','回答中');
+  const prior=(await snapshot()).find(e=>e.text==='本场最后一段。');
+  await leave();await wait(()=>endStream.res.destroyed,'ending cancels remaining stream');
+  await click('new-profile');await js(`${get('profile-name')}.value='合成新人物';${get('profile-form')}.requestSubmit()`);
+  const newOwner=await wait(async()=>{const id=await js(`${get('profile')}.value`);return id&&id!==owner&&id;},'new profile');
+  await wait(()=>js(`!${get('profile-dialog')}.open`),'profile dialog closed');
+  assert.equal(history().some(row=>row.question===ending),false);assert.equal(history(newOwner).length,0);
+  await js(`(async()=>{const {CaptureSession}=await import('./capture-session.js');CaptureSession.prototype.start=async function(){this.sessionId='synthetic-continuity-input';this.generation=1;this.state='capturing';this._status('Synthetic');};})()`);
+  await click('session-manual');await click('enter-meeting');await phase('ready');
+  if(await js(`${get('review-save')}.checked`))await click('review-save');
+  await click('audio-start');await phase('running');assert.deepEqual(await titles(),[]);
+  const transcript=(text,revision,end,segmentId='voice-turn')=>win.webContents.send('asr:transcript',{sessionId:'synthetic-continuity-input',generation:1,source:'system',segmentId,isFinal:true,text,revision,sourceCaptureStartMs:0,providerEndMs:end});
+  const spoken='请讲讲合成语音甲的工作原理？',revised='请讲讲合成语音修订甲的工作原理？';
+  transcript(spoken,1,0);const voice=await stream(spoken);send(voice,'首版语音部分。');await answer('首版语音部分。','回答中');
+  const mainEvent=(await snapshot()).find(e=>e.text==='首版语音部分。');
+  assert.notEqual(mainEvent.sessionId,prior.sessionId);assert.equal(mainEvent.profileId,newOwner);
+  const current='合成语音旁路手动题';await submit(current);const manual=await stream(current);send(manual,'手动旁路内容。');await answer('手动旁路内容。','回答中');
+  transcript(revised,2,await js('performance.now()'));const replacement=await stream(revised);
+  await wait(()=>voice.res.destroyed,'voice revision cancels only original request');
+  assert.equal(manual.res.destroyed,false);
+  const manualId=(await snapshot()).find(e=>e.text==='手动旁路内容。').requestId;
+  late(mainEvent);late(prior);late(mainEvent,{requestId:manualId,sessionId:prior.sessionId});late(mainEvent,{requestId:manualId,profileId:owner});
+  assert.equal(await text('answer'),'手动旁路内容。');assert.deepEqual(await titles(),[revised,current]);
+  await select(revised);send(replacement,'修订首句。');await answer('修订首句。','回答中');
+  const time=await text('timing');assert.match(time,/到首句 /);
+  const nextSpoken='为什么要检查合成语音乙的结果？';
+  transcript(nextSpoken,1,0,'next-voice-turn');const nextVoice=await stream(nextSpoken);
+  assert.equal(replacement.res.destroyed,false);
+  await click('answer-latest');finish(nextVoice,'乙语音首句。');await answer('乙语音首句。','回答完成');
+  const secondTime=await text('timing');
+  const secondVoiceRow=await wait(()=>history(newOwner).find(row=>row.question===nextSpoken&&Number.isInteger(row.firstSentenceMs)&&row),'second voice history and timing');
+  assert.ok(secondTime.includes('到首句 '+(secondVoiceRow.firstSentenceMs/1000).toFixed(2)+' 秒'));
+  assert.equal(history(newOwner).some(row=>row.question===revised),false);
+  await select(revised);
+  finish(replacement,'修订尾段。');await answer('修订首句。修订尾段。','回答完成');
+  const voiceRow=await wait(()=>history(newOwner).find(row=>row.question===revised&&Number.isInteger(row.firstSentenceMs)&&row),'revision history and timing');
+  assert.equal(voiceRow.submission.segments[0].revision,2);assert.equal(voiceRow.submission.kind,'voice-auto');
+  assert.ok(time.includes('到首句 '+(voiceRow.firstSentenceMs/1000).toFixed(2)+' 秒'));
+  await select(current);finish(manual,'手动尾段。');await answer('手动旁路内容。手动尾段。','回答完成');
+  assert.deepEqual(history(newOwner).map(row=>row.question),[nextSpoken,revised,current]);
+  await leave();
+  checks.push('结束场次和切人物清除待写入请求。同一语音修订在原题位生成，手动流继续。两道语音题并发时各自的首句计时与 SQLite 记录一致。');
+
+  fs.mkdirSync(path.dirname(out),{recursive:true});
+  fs.writeFileSync(out,JSON.stringify({passed:true,checks,electron:process.versions.electron,completionOrder:[b,a],voiceFirstSentenceMs:[voiceRow.firstSentenceMs,secondVoiceRow.firstSentenceMs],scope:'Electron 渲染界面、IPC 和 SQLite；本机 SSE 替身与合成转写事件'},null,2)+'\n');
+ }finally{
+  settings.secrets=secrets;server.closeAllConnections();await new Promise(resolve=>server.close(resolve));
+ }
+ app.quit();
+};

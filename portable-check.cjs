@@ -228,7 +228,7 @@ async function runSubmissionCheck({app,win,store,dataPath,settings}){
  const outputArg=process.argv.find(arg=>arg.startsWith('--self-test-output='));
  const output=outputArg?path.resolve(outputArg.slice('--self-test-output='.length)):path.join(__dirname,'artifacts','submission-ui-check.json');
  const evaluate=code=>win.webContents.executeJavaScript(code,true),sleep=ms=>new Promise(r=>setTimeout(r,ms));
- const originalSecrets=settings.secrets;let requests=0,lastPrompt;
+ const originalSecrets=settings.secrets;let requests=0,lastPrompt,earlierResponse;
  const packet=content=>'data: '+JSON.stringify({choices:[{delta:{content}}]})+'\n\n';
  const server=http.createServer(async(req,res)=>{
   let body='';for await(const chunk of req)body+=chunk;
@@ -241,7 +241,8 @@ async function runSubmissionCheck({app,win,store,dataPath,settings}){
   }else if(body.includes('如何取消计时测试')){
    res.write(packet('这是已显示的首句。'));await sleep(1000);res.end('data: [DONE]\n\n');
   }else if(typeof lastPrompt==='string' && lastPrompt.endsWith('当前问题：合成占用请求')){
-   res.write(packet('等待下一道语音题。')); // The next question cancels this stream.
+   earlierResponse=res;
+   res.write(packet('等待下一道语音题。'));
   }else res.end(packet('合成图片答案。')+'data: [DONE]\n\n');
  });
  const checks=[];
@@ -389,15 +390,27 @@ async function runSubmissionCheck({app,win,store,dataPath,settings}){
   transcript('front',front,{revision:2});transcript('front',front,{revision:2});
   await expectSpoken(front,[{segmentId:'front',revision:2,text:front}]);
   assert.equal(requests,beforeMcp+3);
-  checks.push('A system final replaces an in-flight answer once despite an interleaved microphone segment and duplicate final');
+  assert.ok(earlierResponse && !earlierResponse.destroyed,'A second question cancelled the first stream');
+  await evaluate("Array.from(document.querySelectorAll('#question-list button')).find(b=>b.title==='合成占用请求').click()");
+  assert.equal(await evaluate("document.getElementById('answer').textContent"),'等待下一道语音题。');
+  earlierResponse.end(packet('第一题仍然完整。')+'data: [DONE]\n\n');
+  await wait("document.getElementById('answer').textContent==='等待下一道语音题。第一题仍然完整。' && document.getElementById('answer-kind').textContent==='回答完成'");
+  const saved=store.listHistory(other);
+  const session=saved.find(row=>row.question===front).sessionId;
+  const sameSession=saved.filter(row=>row.sessionId===session);
+  assert.deepEqual(sameSession.slice(0,2).map(row=>row.question),[front,'合成占用请求']);
+  assert.equal(sameSession.filter(row=>row.question==='合成占用请求'&&row.answer==='等待下一道语音题。第一题仍然完整。').length,1);
+  assert.equal(sameSession.filter(row=>row.question===front).length,1);
+  await click('answer-latest');
+  checks.push('A second voice question finishes while the first answer is streaming; both answers remain separate in the list and history, including after duplicate final events');
 
   transcript('lead','讲一下你对mcp的');await sleep(1200);assert.equal(requests,beforeMcp+3);
   transcript('tail','理解');
   await expectSpoken('讲一下你对mcp的 理解',[{segmentId:'lead',revision:1,text:'讲一下你对mcp的'},{segmentId:'tail',revision:1,text:'理解'}]);
   transcript('student',spoken,{source:'mic'});transcript('statement','我用过这个协议。');
-  await sleep(1200);assert.equal(requests,beforeMcp+4);assert.equal(store.listHistory(other).length,rowsBefore+3);
+  await sleep(1200);assert.equal(requests,beforeMcp+4);assert.equal(store.listHistory(other).length,rowsBefore+4);
   await click('auto-question');transcript('off',front);await sleep(1200);
-  assert.equal(requests,beforeMcp+4);assert.equal(store.listHistory(other).length,rowsBefore+3);
+  assert.equal(requests,beforeMcp+4);assert.equal(store.listHistory(other).length,rowsBefore+4);
   await evaluate("document.querySelector('#transcripts .transcript:last-child button').click()");
   await expectSpoken(front,[{segmentId:'off',revision:1,text:front}],'transcript-click');
   assert.equal(requests,beforeMcp+5);await click('auto-question');

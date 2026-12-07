@@ -3,11 +3,11 @@ import { projectDraft, resumeDrafts, trialSuggestions } from './preparation.js';
 import { supportsOggOpus, createOggOpusEncoder } from './opus-transport.js';
 import { QuestionCollector, isQuestion, resolveSpeechTerms, uncertainSpeechTerm } from './questions.js';
 const $=id=>document.getElementById(id), api=window.assistant;
-let profileId, requestId=null, awaiting=false, eventQueue=[], qaId=null, images=[], conversation=[];
-let answerText='', currentQuestion='', questionTimer, contextProject=null, contextRevision=null;
-let answerEpoch=0,imageRevision=0,currentView=null,selectedView=null;
+let profileId, qaId=null, images=[], questionTimer;
+let contextStart=0,imageRevision=0,inputRevision=0,currentView=null,selectedView=null;
 let meetingId, interruptedAudio=false, review=null, windowsReview=false;
 const answerViews=[];
+const answerRequests=new Map();
 let phase='outside', manual=false, elapsed=0, runningSince=null, ticker, exitAfterEnd=false;
 function paintClock(){
  const sec=Math.floor((elapsed+(runningSince===null?0:performance.now()-runningSince))/1000);
@@ -29,7 +29,7 @@ function setPhase(next){
  $('leave-meeting').disabled=next==='ending';
  for(const id of ['ask','clear-context','capture-region','capture-screen'])$(id).disabled=next!=='running';
  $('recognize-images').disabled=next!=='running'||!images.length;
- $('answer-cancel').disabled=next!=='running'||!currentView||currentView.finished;
+ $('answer-cancel').disabled=next!=='running'||!selectedView||selectedView.finished;
  $('question').disabled=next!=='running';
  for(const id of ['source-system','source-mic'])$(id).disabled=manual||next!=='ready';
  $('auto-question').disabled=manual||next==='ended';
@@ -66,16 +66,29 @@ function showPage(name){document.body.classList.toggle('meeting',name==='workspa
 document.querySelectorAll('.nav').forEach(b=>b.onclick=action(async()=>{if(phase!=='outside')return;notice();showPage(b.dataset.page);if(b.dataset.page==='knowledge')await refreshKnowledge();if(b.dataset.page==='history')await refreshHistory();if(b.dataset.page==='settings')await loadSettings();}));
 async function refreshProfiles(selected=profileId){const profiles=await call('profiles:list');$('profile').replaceChildren();for(const p of profiles){const o=document.createElement('option');o.value=p.id;o.textContent=p.name;$('profile').append(o);}profileId=profiles.find(p=>p.id===selected)?.id || profiles[0]?.id;$('profile').value=profileId || '';syncPrepProfile();}
 function syncPrepProfile(){$('prep-profile').textContent=$('profile').selectedOptions[0]?.textContent||'未选择人物';}
-async function cancelAnswer(){++answerEpoch;requestId=null;awaiting=false;eventQueue=[];if(currentView&&!currentView.finished){currentView.kind='已停止';currentView.finished=true;paintView();}await call('answer:cancel');}
-async function resetContext(){await cancelAnswer();conversation=[];contextProject=null;contextRevision=null;currentQuestion='';answerText='';questions.clear();clearTimeout(questionTimer);notice('已开始新话题，上方仍可回看最近答案。');}
+function finishView(view,kind){view.kind=kind;view.finished=true;answerRequests.delete(view.requestId);}
+async function cancelAnswer(view){
+ if(view){
+  if(view.finished)return;
+  finishView(view,'已停止');paintView();
+  await call('answer:cancel',{requestId:view.requestId});
+ }else{
+  for(const pending of answerRequests.values())finishView(pending,'已停止');
+  paintView();await call('answer:cancel');
+ }
+}
+async function resetContext(){
+ contextStart=answerViews.length;clearVoiceQuestions();
+ await cancelAnswer();notice('已开始新话题，上方仍可回看最近答案。');
+}
 function clearMeeting(){
  interruptedAudio=false;
- images=[];imageRevision++;renderImages();$('question').value='';conversation=[];contextProject=null;contextRevision=null;answerText='';currentQuestion='';
+ images=[];imageRevision++;renderImages();$('question').value='';contextStart=0;
  transcriptNodes.clear();const empty=document.createElement('p');empty.id='transcript-empty';empty.className='muted';
  empty.textContent=manual?'仅手动输入，本场不采集或转写声音。':'开始后，对方的发言将出现在这里。';$('transcripts').replaceChildren(empty);
  for(const source of ['system','mic']){$(source+'-level').value=0;$(source+'-ready').textContent='未采集';}
  $('audio-status').textContent=manual?'手动输入 · 不采集声音':'未开始采集';$('asr-status').textContent=manual?'':'识别服务待连接';
- questions.clear();clearTimeout(questionTimer);answerViews.length=0;currentView=selectedView=null;
+ questions.clear();clearTimeout(questionTimer);answerRequests.clear();answerViews.length=0;currentView=selectedView=null;
  $('question-list').replaceChildren();$('pin-answer').checked=false;elapsed=0;paintView();
 }
 function clearPersonState(){clearMeeting();resetEditor();resetBulk(true);closeTrial();clearHistoryView();$('condition-project').value='';$('condition-version').value='';}
@@ -108,9 +121,9 @@ function chooseView(view,fromList=false){
 }
 function paintView(){const view=selectedView,index=view?.index??-1;
  if(answerSource._view!==view||answerSource._submission!==view?.submission){answerSource.replaceChildren();if(view){answerSource.append(submissionLabel(view)+(view.voiceTurn?.revision>1?' · 题干已更新（第 '+view.voiceTurn.revision+' 版）':''));const details=submissionDetails(view.submission);if(details)answerSource.append(details);}answerSource._view=view;answerSource._submission=view?.submission;}
- $('pin-answer').disabled=!view;$('answer-cancel').disabled=phase!=='running'||!currentView||currentView.finished;
-$('answer-prev').disabled=index<=0;$('answer-next').disabled=index<0||index===answerViews.length-1;$('answer-latest').disabled=!view||view===currentView;$('answer-position').textContent=view?`${index+1} / ${answerViews.length}`:'';$('answer-question').textContent=view?.question||'';$('answer').textContent=view?.text|| (view?'正在处理…':phase==='ready'?'点击底部「开始面试」，开始本场。':phase==='ended'?'本场未提问。':'在下方输入问题，或听取系统声音。');$('answer-kind').textContent=view?.kind||'等待提问';$('timing').textContent=view?.timing||'';
- const chooser=$('project-choices'), choices=view===currentView?view?.choices:null;
+ $('pin-answer').disabled=!view;$('answer-cancel').disabled=phase!=='running'||!view||view.finished;
+$('answer-prev').disabled=index<=0;$('answer-next').disabled=index<0||index===answerViews.length-1;$('answer-latest').disabled=!view||view===currentView;$('answer-position').textContent=view?`${index+1} / ${answerViews.length}`:'';$('answer-question').textContent=view?.question||'';$('answer').textContent=view?.text|| (view?(view.finished?'暂无回答内容。':'正在处理…'):phase==='ready'?'点击底部「开始面试」，开始本场。':phase==='ended'?'本场未提问。':'在下方输入问题，或听取系统声音。');$('answer-kind').textContent=view?.kind||'等待提问';$('timing').textContent=view?.timing||'';
+ const chooser=$('project-choices'), choices=view?.choices;
  if(chooser._choices!==choices||chooser._view!==view){
   chooser._choices=choices;chooser._view=view;chooser.replaceChildren();
   for(const choice of choices||[])chooser.append(button(choice,()=>ask(view.question,'answer',view.speech,{view,project:choice})));
@@ -127,72 +140,121 @@ document.addEventListener('keydown',event=>{
   event.preventDefault();if(!event.repeat)$('pin-answer').click();
  }
 });
-function answerEvent(e){if(awaiting){eventQueue.push(e);return;}if(e.requestId!==requestId || e.profileId!==profileId)return;
- if(e.status==='start'||e.status==='clarify'){
-  if(contextRevision!==e.knowledgeRevision||e.resetConversation)conversation=[];
-  if(e.topicChanged){
-   $('condition-project').value=e.project||'';
-   currentView.previous=[];currentView.beforeConversation=[];
-  }
-  currentView.contextQuestion=e.topicQuestion||currentView.question;
-  contextRevision=e.knowledgeRevision;contextProject=e.project;
+function answerEvent(e){
+ const view=answerRequests.get(e.requestId);
+ if(!view||e.profileId!==profileId||e.sessionId!==meetingId)return;
+ if(e.status==='clarify'){
+  view.text=e.choices?.length?'这道题指的是哪个项目？选好后会继续回答原题。':'请在问题里写明项目名称，再发送。';
+  view.choices=e.choices;finishView(view,'待确认项目');
  }
- if(e.status==='clarify'){currentView.kind='待确认项目';currentView.text=e.choices?.length?'这道题指的是哪个项目？选好后会继续回答原题。':'请在问题里写明项目名称，再发送。';currentView.choices=e.choices;currentView.finished=true;requestId=null;}
- if(e.status==='start'){currentView.project=e.project;currentView.route=e.route;currentView.citations=e.citations;currentView.kind=e.mode==='recognize'?'正在识别题干':e.decision==='direct'?'本地回答':'正在生成';}
- if(e.status==='append'){answerText+=e.text;currentView.text=answerText;currentView.kind=e.mode==='recognize'?'正在识别题干':'回答中';if(currentView.speechEnd!=null){
-   const ms=Math.round(performance.now()-currentView.speechEnd),seconds=(ms/1000).toFixed(2);
-   currentView.firstText??=seconds;
-   if(!currentView.firstSentence&&/[。！？!?]|\.(?=\s|$)/u.test(answerText)){
-    currentView.firstSentence=seconds;
-    if(['voice-auto','transcript-click'].includes(currentView.submission.kind)){
+ if(e.status==='start'){view.project=e.project;view.route=e.route;view.citations=e.citations;view.kind=e.mode==='recognize'?'正在识别题干':e.decision==='direct'?'本地回答':'正在生成';}
+ if(e.status==='append'){view.text+=e.text;view.kind=e.mode==='recognize'?'正在识别题干':'回答中';if(view.speechEnd!=null){
+   const ms=Math.round(performance.now()-view.speechEnd),seconds=(ms/1000).toFixed(2);
+   view.firstText??=seconds;
+   if(!view.firstSentence&&/[。！？!?]|\.(?=\s|$)/u.test(view.text)){
+    view.firstSentence=seconds;
+    if(['voice-auto','transcript-click'].includes(view.submission.kind)){
      call('answer:first-sentence',{profileId:e.profileId,requestId:e.requestId,firstSentenceMs:ms})
-      .catch(()=>{if(e.profileId===profileId)notice('首句耗时保存失败。');});
+      .catch(()=>{if(e.profileId===profileId&&e.sessionId===meetingId&&view===selectedView&&e.requestId===view.requestId)notice('首句耗时保存失败。');});
     }
    }
-   currentView.timing='估计说完到首段 '+currentView.firstText+' 秒'+(currentView.firstSentence?' · 到首句 '+currentView.firstSentence+' 秒':'');
-  }else currentView.timing=`提交到首段数据 ${(e.firstTokenMs/1000).toFixed(2)} 秒`;}
- if(e.status==='done'){if(e.mode==='recognize'){currentView.kind='题干已识别';if(currentView.imageRevision===imageRevision){$('question').value=answerText;notice('题干已填入输入框。请核对或修正，再点击“发送”。');}else notice('图片已变更，本次题干仅供回看，请重新识别当前图片。');}else{const subject=currentView.contextQuestion;conversation.push({role:'user',content:currentView.project&&!subject.includes(currentView.project)?'关于'+currentView.project+'：'+subject:subject},{role:'assistant',content:answerText});conversation=conversation.slice(-6);currentView.kind='回答完成';}currentView.finished=true;currentView.timing+=` · 提交到完成 ${(e.elapsedMs/1000).toFixed(2)} 秒`;requestId=null;}
- if(e.status==='error'){currentView.kind='未完成';currentView.finished=true;notice(e.message);requestId=null;}
- if(e.status==='citation-conflict'){answerText='';currentView.kind='引用待核对';currentView.text='回答引用与本题实际材料不一致。'+(currentView.citations?.length?'请展开下方原文核对，或重新提问。':'请重新提问。');currentView.finished=true;requestId=null;}
- if(e.status==='cancelled'){currentView.kind='已停止';currentView.finished=true;requestId=null;}
- paintView();
+   view.timing='估计说完到首段 '+view.firstText+' 秒'+(view.firstSentence?' · 到首句 '+view.firstSentence+' 秒':'');
+  }else view.timing=`提交到首段数据 ${(e.firstTokenMs/1000).toFixed(2)} 秒`;}
+ if(e.status==='done'){
+  view.completed=true;
+  finishView(view,e.mode==='recognize'?'题干已识别':'回答完成');
+  view.timing+=` · 提交到完成 ${(e.elapsedMs/1000).toFixed(2)} 秒`;
+  if(e.mode==='recognize'&&view===currentView){
+   if(view.imageRevision!==imageRevision)notice('图片已变更，本次题干仅供回看，请重新识别当前图片。');
+   else if(view.inputRevision===inputRevision&&view.draft===$('question').value){$('question').value=view.text;notice('题干已填入输入框。请核对或修正，再点击“发送”。');}
+  }
+ }
+ if(e.status==='error'){
+  finishView(view,'未完成');view.text||=e.message;
+  if(view===selectedView)notice(e.message);
+ }
+ if(e.status==='citation-conflict'){view.text='回答引用与本题实际材料不一致。'+(view.citations?.length?'请展开下方原文核对，或重新提问。':'请重新提问。');finishView(view,'引用待核对');}
+ if(e.status==='cancelled')finishView(view,'已停止');
+ if(view===selectedView)paintView();
 }
 api.on('answer:event',answerEvent);
-function recentQuestion(){return currentQuestion&&currentView?.mode==='answer'&&performance.now()-currentView.askedAt<questions.followupTtlMs?currentQuestion:'';}
+function latestQuestion(){return answerViews.findLast(view=>view.index>=contextStart&&view.mode==='answer');}
+function recentQuestion(){const view=latestQuestion();return view&&performance.now()-view.askedAt<questions.followupTtlMs?view.question:'';}
 function clearVoiceQuestions(){clearTimeout(questionTimer);questions.clear();}
+function routingInput(view,linked){
+ const earlier=answerViews.slice(view.contextStart,view.index);
+ const latest=earlier.findLast(other=>other.mode==='answer'&&other.routing);
+ const contextFloor=latest?.contextFloor??view.contextStart;
+ const previous=linked?earlier.filter(other=>other.index>=contextFloor&&other.mode==='answer'&&(!other.finished||other.completed)).slice(-3).flatMap(other=>{
+  const subject=other.routing?.topicQuestion||other.question,project=other.routing?.project;
+  const messages=[{role:'user',content:project&&!subject.includes(project)?'关于'+project+'：'+subject:subject}];
+  if(other.completed)messages.push({role:'assistant',content:other.text});
+  return messages;
+ }):[];
+ return {contextFloor,previous,context:{profileId,knowledgeRevision:latest?.routing.knowledgeRevision,project:latest?.routing.project}};
+}
+function voiceView(turn){return turn&&answerViews.findLast(view=>view.index>=contextStart&&view.voiceTurn?.id===turn.id&&view.speech.generation===audio.generation);}
 async function ask(text,mode='answer',speech=null,retry=null){
- if(retry&&(retry.view!==currentView||!retry.view.choices?.includes(retry.project)))return;
+ if(retry&&(answerViews[retry.view.index]!==retry.view||!retry.view.choices?.includes(retry.project)))return;
  if(phase!=='running')throw new Error('请先开始或继续面试。');
  const input=mode==='recognize'?'识别图片题干':(typeof text==='string'?text:$('question').value).trim() || (images.length?'请先准确识别图片中的题目，再给出解答。':'');
  if(!input)throw new Error('请先输入问题或添加截图');
  const decision=speech?.turn|| (speech&&!retry&&!images.length?resolveSpeechTerms(input,speech.termContext):null);
  const question=decision?.question||input;
  const automatic=speech?.submission?.kind==='voice-auto';
- const reuse=retry?.view||(speech?.turn&&speech.turn.id===currentView?.voiceTurn?.id?currentView:null);
- if(!speech?.turn&&!retry)clearVoiceQuestions();
- const newTopic=speech?.turn?.resetTopic&&!reuse;
- if(newTopic){conversation=[];contextProject=null;$('condition-project').value='';}
- const beforeConversation=reuse?.beforeConversation||conversation.slice();
- const previous=mode==='answer'&&$('followup').checked?(reuse?.previous||beforeConversation).slice():[];
- // A follow-up may arrive before the preceding answer finishes. Keep its question, not unfinished model text.
- if(mode==='answer'&&$('followup').checked&&!reuse&&!newTopic&&currentView?.mode==='answer'&&!currentView.finished)previous.push({role:'user',content:currentView.contextQuestion||currentView.question});
- notice();const epoch=answerEpoch+1;await cancelAnswer();if(epoch!==answerEpoch||phase!=='running')return;
- if(reuse)conversation=beforeConversation.slice();
- currentQuestion=question;answerText='';const view=reuse||{index:answerViews.length};
- Object.assign(view,{question,contextQuestion:question,speech,voiceTurn:speech?.turn,speechEnd:retry?null:speech?.end,beforeConversation,previous,askedAt:performance.now(),
-  text:'',kind:'准备中',timing:'',firstText:null,firstSentence:null,citations:[],choices:null,uncertainTerm:retry?retry.view.uncertainTerm:uncertainSpeechTerm(decision?.choices),
-  mode,imageRevision,finished:false,retryProject:retry?.project,submission:images.length?{kind:'image'}:speech?.submission||view.submission||{kind:'manual'}});
+ const reuse=retry?.view||voiceView(speech?.turn);
+ if(!speech?.turn&&!retry){clearTimeout(questionTimer);questions.discardIncomplete();}
+ if(speech?.turn?.resetTopic&&!reuse){contextStart=answerViews.length;$('condition-project').value='';}
+ const linked=reuse?.linked??(mode==='answer'&&$('followup').checked);
+ const parent=reuse?reuse.parent:linked?latestQuestion():null;
+ const view=reuse||{index:answerViews.length,contextStart,linked,parent};
+ const requestId=crypto.randomUUID(),owner=profileId,sessionId=meetingId;
+ const requestImages=retry?[]:images.map(i=>i.dataUrl),baseConditions=reuse?.conditions||conditions();
+ const confirmedProject=retry?.project;
+ if(reuse&&!view.finished){
+  answerRequests.delete(view.requestId);
+  call('answer:cancel',{requestId:view.requestId}).catch(()=>{});
+ }
+ if(!reuse||view===selectedView)notice();
+ Object.assign(view,{requestId,question,speech,voiceTurn:speech?.turn,speechEnd:confirmedProject||requestImages.length?null:speech?.end,askedAt:performance.now(),
+  text:'',kind:'准备中',timing:'',firstText:null,firstSentence:null,citations:[],choices:null,project:null,route:null,routing:null,
+  uncertainTerm:retry?view.uncertainTerm:uncertainSpeechTerm(decision?.choices),conditions:baseConditions,
+  mode,imageRevision,inputRevision,draft:$('question').value,finished:false,completed:false,
+  submission:requestImages.length?{kind:'image'}:speech?.submission||view.submission||{kind:'manual'}});
  if(!reuse){
   view.button=button('',()=>chooseView(view,true));const title=document.createElement('div'),source=document.createElement('small');source.className='muted';view.button.append(title,source);
   answerViews.push(view);$('question-list').append(view.button);
  }
  view.button.title=question;view.button.firstElementChild.textContent=question;view.button.querySelector('small').textContent=submissionLabel(view);
- currentView=view;
- if(speech&&!automatic)$('question').value=question;
- if(!$('pin-answer').checked||!selectedView||selectedView===view)chooseView(view);else paintView();
- awaiting=true;try{const r=await call('answer:start',{profileId,sessionId:meetingId,question,mode,submission:view.submission,uncertainTerm:view.uncertainTerm,confirmedProject:retry?.project,conditions:retry?.project?{...conditions(),project:retry.project}:conditions(),context:{profileId,knowledgeRevision:contextRevision,project:contextProject},previous:previous.slice(-6),spoken:!!speech,images:images.map(i=>i.dataUrl)});if(epoch===answerEpoch)requestId=r.requestId;}catch(e){if(epoch===answerEpoch){currentView.kind='未完成';currentView.finished=true;paintView();}throw e;}finally{if(epoch===answerEpoch){awaiting=false;const queued=eventQueue;eventQueue=[];queued.forEach(answerEvent);}}
+ if(!reuse)currentView=view;
+ if(speech&&!automatic&&!retry)$('question').value=question;
+ if(!reuse&&(!$('pin-answer').checked||!selectedView))chooseView(view);else paintView();
+ answerRequests.set(requestId,view);
+ view.routeReady=(async()=>{
+  // A linked submission only waits for retrieval routing. Its answer stream starts independently.
+  if(parent&&!view.routeInput)await parent.routeReady;
+  if(!answerRequests.has(requestId))return;
+  if(parent&&!reuse)view.conditions=conditions();
+  const requestConditions=confirmedProject?{...view.conditions,project:confirmedProject}:view.conditions;
+  const route=view.routeInput??=routingInput(view,linked);
+  try{
+   const {routing}=await call('answer:start',{requestId,profileId:owner,sessionId,question,mode,submission:view.submission,
+    uncertainTerm:view.uncertainTerm,confirmedProject,conditions:requestConditions,context:route.context,previous:route.previous,spoken:!!speech,images:requestImages});
+   if(view.requestId!==requestId||owner!==profileId||sessionId!==meetingId||answerViews[view.index]!==view)return;
+   if(view.finished&&!view.completed&&view.kind!=='待确认项目')return;
+   view.routing=routing;view.contextFloor=routing.resetConversation?view.index:route.contextFloor;
+   if(routing.topicChanged&&view.index>=contextStart&&view===answerViews.findLast(other=>other.mode==='answer'&&other.routing)&&
+    $('condition-project').value.trim()===(view.conditions.project||''))$('condition-project').value=routing.project||'';
+  }catch(e){
+   if(!answerRequests.has(requestId))return;
+   finishView(view,'未完成');view.text=e.message;
+   if(view===selectedView){notice(e.message);paintView();}
+  }
+ })();
+ await view.routeReady;
 }
-$('ask').onclick=action(()=>ask());$('answer-cancel').onclick=action(cancelAnswer);$('clear-context').onclick=action(resetContext);
+$('ask').onclick=action(()=>ask());$('answer-cancel').onclick=action(()=>cancelAnswer(selectedView));$('clear-context').onclick=action(resetContext);
+$('question').addEventListener('input',()=>{inputRevision++;});
 $('question').onkeydown=event=>{if((event.ctrlKey || event.metaKey)&&event.key==='Enter'){event.preventDefault();action(()=>ask())();}};
 
 function reviewEvent(kind, fields={}) {
@@ -422,7 +484,7 @@ function submitVoiceQuestion(){
  const segments=turn.segments.map(({segmentId,revision,rawText})=>({segmentId,revision,text:rawText}));
  const ends=turn.segments.map(entry=>entry.speechEnd);
  const end=ends.every(Number.isFinite)?Math.max(...ends):null;
- action(()=>ask(text,'answer',{end,turn,submission:transcriptSubmission('voice-auto','system',segments)}))().finally(scheduleVoiceQuestion);
+ action(()=>ask(text,'answer',{end,turn,generation:audio.generation,submission:transcriptSubmission('voice-auto','system',segments)}))().finally(scheduleVoiceQuestion);
 }
 function scheduleVoiceQuestion(){
  clearTimeout(questionTimer);
@@ -448,7 +510,10 @@ api.on('asr:transcript',t=>{
  }
  $('transcripts').scrollTop=$('transcripts').scrollHeight;
  if(!$('auto-question').checked||images.length||t.source!=='system')return;
- const reviseSubmitted=currentView?.voiceTurn?.id===questions.lastTurn?.id&&(!currentView?.finished||currentView?.uncertainTerm);
+ if(!questions.segments.has(t.segmentId)&&answerViews.some(view=>view.speech?.generation===t.generation&&
+  view.voiceTurn?.segments.some(segment=>segment.segmentId===t.segmentId)))return;
+ const spokenView=voiceView(questions.lastTurn);
+ const reviseSubmitted=!!spokenView&&(!spokenView.finished||!!spokenView.uncertainTerm);
  const result=questions.accept(t,undefined,{reviseSubmitted,speechEnd:t.isFinal?voiceTiming(t).end:null});
  if(result.discarded)notice('转写片段过长，已停止自动提交；请从右侧选段或手动整理问题。');
  if(result.correction&&!result.pending)notice('上一段转写已修订，当前答案保留；可在右侧点击“用这段提问”重新回答。');
@@ -970,5 +1035,20 @@ for(const b of document.querySelectorAll('.tray-button'))b.onclick=action(async(
  if(['starting','running','ending'].includes(phase))return;
  await call('window:to-tray');
 });
-async function init(){showPage('prepare');setPhase('outside');await refreshProfiles();const info=await call('app:info');windowsReview=info.platform==='win32';if(info.platform==='darwin'){for(const key of document.querySelectorAll('.shortcut-strip kbd'))key.textContent=key.textContent.replace('Ctrl','⌘');}for(const b of document.querySelectorAll('.tray-button'))b.hidden=!info.trayAvailable;$('protection').textContent=info.protected?'窗口保护已开启 · 共享效果待实测':'窗口保护未开启';$('data-path').textContent=info.dataPath;for(const d of await call('capture:displays')){const o=document.createElement('option');o.value=d.id;o.textContent=d.label+(d.primary?'（主屏）':'');$('display').append(o);}if(!info.shortcutRegistered)notice('截图快捷键被其他软件占用，可使用“框选截图”按钮。');await loadSettings();document.body.dataset.ready='true';}
+async function initWindowOpacity(){
+ const {percent,levels}=await call('window:get-opacity');
+ const choices=[...document.querySelectorAll('.window-opacity-choice')];
+ let saved=String(percent);
+ for(const choice of choices){
+  choice.replaceChildren(...levels.map(level=>new Option(level===100?'100%（不透明）':level+'%',level)));
+  choice.value=saved;
+  choice.onchange=action(async()=>{
+   const next=choice.value;
+   try{await call('window:set-opacity',Number(next));saved=next;}
+   finally{for(const other of choices)other.value=saved;}
+  });
+  choice.parentElement.hidden=false;
+ }
+}
+async function init(){showPage('prepare');setPhase('outside');await refreshProfiles();const info=await call('app:info');windowsReview=info.platform==='win32';if(windowsReview)await initWindowOpacity().catch(e=>notice(e.message));if(info.platform==='darwin'){for(const key of document.querySelectorAll('.shortcut-strip kbd'))key.textContent=key.textContent.replace('Ctrl','⌘');}for(const b of document.querySelectorAll('.tray-button'))b.hidden=!info.trayAvailable;$('protection').textContent=info.protected?'窗口保护已开启 · 共享效果待实测':'窗口保护未开启';$('data-path').textContent=info.dataPath;for(const d of await call('capture:displays')){const o=document.createElement('option');o.value=d.id;o.textContent=d.label+(d.primary?'（主屏）':'');$('display').append(o);}if(!info.shortcutRegistered)notice('截图快捷键被其他软件占用，可使用“框选截图”按钮。');await loadSettings();document.body.dataset.ready='true';}
 init().catch(e=>notice('初始化失败：'+e.message));

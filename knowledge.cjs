@@ -679,7 +679,7 @@ function openStore(dbPath) {
       }).filter(item => item.score > 0 || includeProjectContext).sort((a, b) => b.score - a.score).slice(0, limit);
       return { ...base, decision: items.length ? 'retrieve' : 'none', items, reasons: [direct.length > 1 ? '存在多个精确命中，需人工消歧，不自动直出' : '未找到题目与适用条件唯一一致的问答；相似度仅用于候选检索'] };
     },
-    saveHistory(value) {
+    saveHistory(value, askedAt = Date.now()) {
       object(value); profile(value.profileId); capacity('history', value.profileId, true);
       const data = { question: text(value.question, '历史问题', LIMITS.questionChars), answer: text(value.answer, '历史答案', LIMITS.answerChars, true) };
       if (value.answerRoute !== undefined) data.answerRoute = text(value.answerRoute,'回答来源',40);
@@ -713,7 +713,7 @@ function openStore(dbPath) {
           return result;
         });
       }
-      const recordId = randomUUID(), createdAt = new Date().toISOString();
+      const recordId = randomUUID(), createdAt = new Date(askedAt).toISOString();
       db.prepare('INSERT INTO history VALUES(?,?,?,?)').run(recordId, value.profileId, createdAt, JSON.stringify(data));
       return { id: recordId, profileId: value.profileId, createdAt, ...data };
     },
@@ -726,7 +726,7 @@ function openStore(dbPath) {
         AND json_type(data,'$.firstSentenceMs') IS NULL`).run(validateFirstSentenceMs(ms), id(profileId), id(requestId));
       return updated.changes === 1;
     },
-    listHistory(profileId) { profile(profileId); return db.prepare('SELECT * FROM history WHERE profile_id=? ORDER BY rowid DESC').all(profileId).map(row => ({ id: row.id, profileId: row.profile_id, createdAt: row.created_at, ...JSON.parse(row.data) })); },
+    listHistory(profileId) { profile(profileId); return db.prepare('SELECT * FROM history WHERE profile_id=? ORDER BY created_at DESC, rowid DESC').all(profileId).map(row => ({ id: row.id, profileId: row.profile_id, createdAt: row.created_at, ...JSON.parse(row.data) })); },
     deleteHistory: (profileId, recordId) => remove('history', profileId, recordId),
     close() { try { reviews.interrupt(); } finally { clearLexicalCache(); db.close(); } }
   };

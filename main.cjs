@@ -4,7 +4,7 @@ const path = require('node:path');
 const os = require('node:os');
 const { pathToFileURL } = require('node:url');
 const { randomUUID } = require('node:crypto');
-const { createMainWindow, installScreenshotHandlers } = require('./desktop.cjs');
+const { createMainWindow, openWindowOpacity, installScreenshotHandlers } = require('./desktop.cjs');
 const { installCapturePermissions } = require('./capture-main.cjs');
 const { openStore, submissionInput, validateFirstSentenceMs } = require('./knowledge.cjs');
 const { openSettings } = require('./settings.cjs');
@@ -14,12 +14,20 @@ const { chooseAnswer, entries: commonQuestions } = require('./common-bank.cjs');
 const selfTest = process.argv.includes('--self-test') || process.argv.includes('--integrated-check') || process.argv.includes('--vision-check');
 app.setName('Interview Assistant Local');
 if (selfTest) app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'interview-assistant-test-')));
-let win, store, settings, capture, tray, trayMenu, activeAnswer, asrEpoch=0;
+let win, store, settings, capture, tray, trayMenu, asrEpoch=0;
+const activeAnswers = new Map();
 const recognizers = new Map();
 let asrSession;
 function send(channel, value) { if (win && !win.isDestroyed()) win.webContents.send(channel, value); }
 function trusted(event) { return win && !win.isDestroyed() && event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame; }
-function stopAnswer() { if(activeAnswer){send('answer:event',{requestId:activeAnswer.requestId,profileId:activeAnswer.profileId,status:'cancelled'});activeAnswer.controller.abort();}activeAnswer = null; }
+function stopAnswer(requestId) {
+  if(requestId===undefined){for(const id of activeAnswers.keys())stopAnswer(id);return;}
+  const current=activeAnswers.get(requestId);
+  if(!current)return;
+  activeAnswers.delete(requestId);
+  current.controller.abort();
+  send('answer:event',{requestId,profileId:current.profileId,sessionId:current.sessionId,status:'cancelled'});
+}
 function stopASR() { ++asrEpoch; asrSession=null; for (const asr of recognizers.values()) asr.stop(); recognizers.clear(); }
 function handle(channel, fn) {
   ipcMain.handle(channel, async (event, value) => {
@@ -59,6 +67,8 @@ async function startAnswer(value) {
   if(!value) throw new Error('请输入有效的问题');
   const profileId=value.profileId;
   const sessionId = value.sessionId;
+  const requestId=value.requestId ?? randomUUID();
+  if(typeof requestId!=='string' || !/^[a-f0-9-]{36}$/i.test(requestId) || activeAnswers.has(requestId)) throw new Error('回答请求标识无效');
   if (sessionId !== undefined && (typeof sessionId !== 'string' || !sessionId.trim() || sessionId.length > 100 || sessionId.includes('\0'))) throw new Error('面试场次无效');
   const images=value.images || [];
   const mode=value.mode || 'answer';
@@ -69,22 +79,23 @@ async function startAnswer(value) {
   if(submission && (submission.kind==='image')!==!!images.length)throw new Error('提交方式与图片不一致');
   const spoken=(submission?['voice-auto','transcript-click'].includes(submission.kind):value.spoken===true) && !images.length && mode==='answer';
   const lookup=mode==='answer'&&!images.length;
+  const controller=new AbortController(), started=performance.now(), askedAt=Date.now();
   const {question,topicQuestion,previous,result,scoped,applicable,resetConversation,uncertainTerm}=routeQuestion(value,{lookup,spoken});
-  stopAnswer();
-  const requestId=randomUUID(), controller=new AbortController(), started=performance.now();
-  const current = activeAnswer={requestId,controller,profileId,canTime:spoken && !!submission && !value.confirmedProject};
-  const valid=()=>activeAnswer===current && !controller.signal.aborted && store.listProfiles().some(p=>p.id===profileId && p.knowledgeRevision===result.knowledgeRevision);
-  const emit=data=>{if(valid())send('answer:event',{requestId,profileId,mode,knowledgeRevision:result.knowledgeRevision,...data});};
+  const routing={topicQuestion,topicChanged:!!(lookup&&result.topicChanged),project:scoped||null,resetConversation,knowledgeRevision:result.knowledgeRevision};
+  const current={controller,profileId,sessionId,canTime:spoken && !!submission && !value.confirmedProject};
+  activeAnswers.set(requestId,current);
+  const valid=()=>activeAnswers.get(requestId)===current && store.listProfiles().some(p=>p.id===profileId && p.knowledgeRevision===result.knowledgeRevision);
+  const emit=data=>{if(valid())send('answer:event',{requestId,profileId,sessionId,mode,knowledgeRevision:result.knowledgeRevision,...data});};
   setImmediate(async()=>{
     let answer='',firstTokenMs=null;
     try {
-      const context={topicQuestion,topicChanged:!!(lookup&&result.topicChanged),project:scoped||null,resetConversation};
+      if(!valid())return;
       if(lookup && result.needsProjectClarification){
-        emit({status:'clarify',...context,choices:result.projectChoices||[]});
+        emit({status:'clarify',...routing,choices:result.projectChoices||[]});
         return; // No provider call, and no unanswered question written to history.
       }
       emit({status:'start',citations:mode==='recognize'?[]:result.items,decision:images.length?'image':result.decision,
-        route:lookup?result.route:null,...context});
+        route:lookup?result.route:null,...routing});
       if (lookup && result.decision==='direct') {
         answer=result.answer; firstTokenMs=performance.now()-started; emit({status:'append',text:answer,firstTokenMs});
       } else {
@@ -103,12 +114,12 @@ async function startAnswer(value) {
       if (!valid()) return;
       if(mode==='answer')store.saveHistory({profileId,sessionId,question,answer,requestId,submission,firstSentenceMs:current.firstSentenceMs,
         awaitedProjectChoice:spoken && !!value.confirmedProject,source:images.length?'image':submission?.audioSource||(spoken?'system':'manual'),
-        answerRoute:lookup?result.route:undefined,conditions:applicable,knowledgeRevision:result.knowledgeRevision,citations:result.items.map(item=>({...item,text:item.text.slice(0,10000)}))});
+        answerRoute:lookup?result.route:undefined,conditions:applicable,knowledgeRevision:result.knowledgeRevision,citations:result.items.map(item=>({...item,text:item.text.slice(0,10000)}))},askedAt);
       emit({status:'done',elapsedMs:performance.now()-started,firstTokenMs});
     } catch (e) { emit({status:'error',message:controller.signal.aborted?'已取消':e.message}); }
-    finally { if(activeAnswer===current)activeAnswer=null; }
+    finally { if(activeAnswers.get(requestId)===current)activeAnswers.delete(requestId); }
   });
-  return {requestId};
+  return {requestId,routing};
 }
 
 function trayAvailable(){return !!tray&&!tray.isDestroyed();}
@@ -139,10 +150,15 @@ async function boot() {
   settings=openSettings(path.join(dataPath,'services.json'),safeStorage);
   const html=path.join(__dirname,'index.html'), preload=path.join(__dirname,'preload.cjs');
   installTray();
-  win=createMainWindow({preload,html,skipTaskbar:trayAvailable()});
+  const windowOpacity=openWindowOpacity(path.join(dataPath,'window-opacity.json'));
+  win=createMainWindow({preload,html,skipTaskbar:trayAvailable(),opacityPercent:windowOpacity?.percent});
   installCapturePermissions(win.webContents.session,desktopCapturer,pathToFileURL(html).href);
   capture=installScreenshotHandlers({ipcMain,globalShortcut,getWindow:()=>win,preload});
   handle('app:info',()=>({version:app.getVersion(),platform:process.platform,trayAvailable:trayAvailable(),dataPath,protected:win.isContentProtected(),shortcutRegistered:capture.shortcutRegistered,asrConfigured:settings.get().asrKeyConfigured}));
+  if(windowOpacity){
+    handle('window:get-opacity',()=>({percent:windowOpacity.percent,levels:windowOpacity.levels}));
+    handle('window:set-opacity',percent=>windowOpacity.set(win,percent));
+  }
   handle('window:to-tray',()=>{
     if(!trayAvailable()){
       if (process.platform === 'win32') win.setSkipTaskbar(false);
@@ -204,7 +220,7 @@ async function boot() {
     await require('./review.cjs').writeQuestionExport(chosen.filePath,rows);
     return {file:chosen.filePath};
   });
-  win.webContents.on('render-process-gone',()=>store?.reviews.interrupt());
+  win.webContents.on('render-process-gone',()=>{stopAnswer();store?.reviews.interrupt();});
   handle('history:list',v=>store.listHistory(v));
   handle('history:delete',v=>store.deleteHistory(v.profileId,v.id));
   handle('settings:get',()=>settings.get());
@@ -213,14 +229,15 @@ async function boot() {
   handle('answer:trial',trialAnswer);
   handle('answer:first-sentence',({profileId,requestId,firstSentenceMs})=>{
     validateFirstSentenceMs(firstSentenceMs);
-    if(activeAnswer?.requestId===requestId){
-      if(activeAnswer.profileId!==profileId || !activeAnswer.canTime)return false;
-      activeAnswer.firstSentenceMs ??= firstSentenceMs;
+    const current=activeAnswers.get(requestId);
+    if(current){
+      if(current.profileId!==profileId || !current.canTime)return false;
+      current.firstSentenceMs ??= firstSentenceMs;
       return true;
     }
     return store.recordFirstSentence(profileId,requestId,firstSentenceMs);
   });
-  handle('answer:cancel',()=>{stopAnswer();return true;});
+  handle('answer:cancel',value=>{stopAnswer(value?.requestId);return true;});
   handle('asr:start',async v=>{
     stopASR();
     if(!v || typeof v.sessionId!=='string' || !Number.isInteger(v.generation) || !Array.isArray(v.sources) || !v.sources.length || v.sources.some(s=>!['system','mic'].includes(s)))throw new Error('采集会话无效');
@@ -277,7 +294,7 @@ async function boot() {
     const {importProfiles}=require('./backup.cjs');stopAnswer();return importProfiles(store,JSON.parse(fs.readFileSync(file,'utf8')));
   });
   win.on('closed',()=>{stopAnswer();stopASR();});
-  if(selfTest){const check=process.argv.includes('--submission-check')?require('./portable-check.cjs').runSubmissionCheck:require(process.argv.includes('--vision-check')?'./vision-ui-check.cjs':process.argv.includes('--integrated-check')?'./integrated-live-check.cjs':app.isPackaged?'./portable-check.cjs':'./smoke.cjs').run;check({app,win,store,dataPath,tray,trayMenu,settings}).catch(error=>{const errorDir=app.isPackaged?dataPath:path.join(__dirname,'artifacts');fs.mkdirSync(errorDir,{recursive:true});fs.writeFileSync(path.join(errorDir,'smoke-error.txt'),error.stack);app.exit(1);});}
+  if(selfTest){const check=process.argv.includes('--continuity-check')&&!app.isPackaged?require('./answer-continuity-check.cjs').run:process.argv.includes('--submission-check')?require('./portable-check.cjs').runSubmissionCheck:require(process.argv.includes('--vision-check')?'./vision-ui-check.cjs':process.argv.includes('--integrated-check')?'./integrated-live-check.cjs':app.isPackaged?'./portable-check.cjs':'./smoke.cjs').run;check({app,win,store,dataPath,tray,trayMenu,settings}).catch(error=>{const errorDir=app.isPackaged?dataPath:path.join(__dirname,'artifacts');fs.mkdirSync(errorDir,{recursive:true});fs.writeFileSync(path.join(errorDir,'smoke-error.txt'),error.stack);app.exit(1);});}
 }
 if(!selfTest&&!app.requestSingleInstanceLock())app.quit();
 else app.whenReady().then(boot).catch(error=>{dialog.showErrorBox('启动失败',error.message);app.exit(1);});

@@ -1,6 +1,6 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
-const channels = new Set(['window:to-tray','app:info', 'profiles:list', 'profiles:save', 'profiles:delete',
+const channels = new Set(['window:to-tray','window:get-opacity','window:set-opacity','app:info', 'profiles:list', 'profiles:save', 'profiles:delete',
   'documents:list', 'documents:save', 'documents:delete', 'documents:import',
   'qa:list', 'qa:save', 'qa:delete', 'qa:preview', 'qa:import', 'knowledge:search', 'common:list',
   'review:begin','review:finish','review:list','review:detail','review:clip','review:export','review:export-qa','review:delete',
