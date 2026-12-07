@@ -8,8 +8,39 @@ const JSZip = require('jszip');
 
 const sources = ['system', 'mic'];
 const rate = 16000;
+const samplesPerMs = rate / 1000;
+const clipMs = 30_000;
 const maxMs = Math.floor((0xffffffff - 44) / 32);
 const validTime = ms => Number.isFinite(ms) && ms >= 0 && ms <= maxMs;
+const trackNames = {system:'系统声音',mic:'我的麦克风'};
+
+function relativeTime(ms) {
+  const minutes = String(Math.floor(ms / 60_000)).padStart(2,'0');
+  const seconds = String(Math.floor(ms / 1000) % 60).padStart(2,'0');
+  return minutes+':'+seconds+'.'+String(ms % 1000).padStart(3,'0');
+}
+function utf8Text(lines) {
+  return '\uFEFF'+lines.join('\n').replace(/\r?\n/g,'\r\n')+'\r\n';
+}
+function questionSection(refs) {
+  return ['提交给助手的问题与参考答案','参考答案由助手提供。',...refs.flatMap((ref,index)=>[
+    '',(index+1)+'. 提交给助手的问题',ref.question,'助手参考答案',ref.answer || '（无内容）'
+  ]),...(!refs.length?['本场没有已完成的助手问答。']:[])];
+}
+function transcriptText({started,lines,refs}) {
+  const words = lines.filter(line=>line.text.trim());
+  return utf8Text(['面试复盘逐字稿','场次开始 '+new Date(started).toLocaleString('zh-CN'),'','原话转写',
+    '时间相对本场开始，发言归属按音源标注。',...words.map(line=>
+      '['+relativeTime(line.ms)+'] '+(line.source==='mic'?'本人原话':'对方原话')+'（'+trackNames[line.source]+'） '+line.text),
+    ...(!words.length?['本场没有已确认的转写。']:[]),'',...questionSection(refs)]);
+}
+async function writeQuestionExport(destination, refs) {
+  const tmp = path.join(path.dirname(destination), '.review-'+randomUUID()+'.tmp');
+  try {
+    await fs.promises.writeFile(tmp,utf8Text(['面试问答记录','',...questionSection(refs)]),{flag:'wx',encoding:'utf8'});
+    await fs.promises.rename(tmp,destination);
+  } finally { await fs.promises.rm(tmp,{force:true}); }
+}
 
 function openReviews(db) {
   db.exec(`
@@ -43,6 +74,29 @@ function openReviews(db) {
     const row = db.prepare('SELECT * FROM review_session WHERE owner=? AND id=?').get(owner,id);
     if (!row) throw Error('未找到当前人物的录制场次');
     return row;
+  }
+  const readTrackEnd = db.prepare('SELECT sample+length(pcm)/2 AS samples FROM review_audio WHERE session=? AND source=? ORDER BY sample DESC LIMIT 1');
+  const readTracks = id=>sources.flatMap(source=>{
+    const row = readTrackEnd.get(id,source);
+    return row ? [{source,samples:row.samples}] : [];
+  });
+  const readLines = db.prepare('SELECT source,ms,text,question FROM review_text WHERE session=? ORDER BY ms,rowid');
+  const readEvents = db.prepare('SELECT ms,text FROM review_event WHERE session=? ORDER BY ms,rowid');
+  const readClip = db.prepare(`
+    SELECT sample,pcm FROM review_audio WHERE session=? AND source=? AND sample<?
+      AND sample>=COALESCE((SELECT MAX(sample) FROM review_audio WHERE session=? AND source=? AND sample<=?), ?)
+    ORDER BY sample
+  `);
+  const lastTextTime = db.prepare('SELECT MAX(ms) AS ms FROM review_text WHERE session=?');
+  const lastEventTime = db.prepare('SELECT MAX(ms) AS ms FROM review_event WHERE session=?');
+  function durationFor(row, tracks) {
+    return Math.ceil(Math.max(row.duration ?? 0, ...tracks.map(t=>t.samples/samplesPerMs),
+      lastTextTime.get(row.id).ms ?? 0, lastEventTime.get(row.id).ms ?? 0));
+  }
+  function detail(owner, id) {
+    const row = session(owner,id), tracks = readTracks(id);
+    return {started:row.started,duration:durationFor(row,tracks),interrupted:row.duration===null || !!row.interrupted,
+      selected:JSON.parse(row.sources),tracks:tracks.map(t=>t.source),lines:readLines.all(id),events:readEvents.all(id)};
   }
   function flush(source) {
     const part = active.buffers.get(source);
@@ -111,30 +165,43 @@ function openReviews(db) {
     list(owner) {
       return db.prepare('SELECT id,started,duration,interrupted FROM review_session WHERE owner=? ORDER BY started DESC').all(owner);
     },
+    detail,
+    clip(owner,id,source,ms) {
+      if (!sources.includes(source) || !Number.isSafeInteger(ms) || !validTime(ms)) throw Error('录音音源或时间无效');
+      const row = session(owner,id);
+      if (active?.id === id) throw Error('请等待本场录制结束');
+      const tracks = readTracks(id);
+      if (!tracks.some(track=>track.source===source)) throw Error('该音源没有保存录音');
+      const duration = durationFor(row,tracks);
+      if (ms >= duration) throw Error('回听时间已超出录音范围');
+      const from = ms*samplesPerMs, to = Math.min(duration,ms+clipMs)*samplesPerMs;
+      const chunks = readClip.all(id,source,to,id,source,from,from).flatMap(({sample,pcm})=>{
+        const first = Math.max(from,sample), last = Math.min(to,sample+pcm.length/2);
+        return first < last ? [{sample:first-from,pcm:pcm.subarray((first-sample)*2,(last-sample)*2)}] : [];
+      });
+      const bytes = Buffer.concat([...wav(chunks,to-from)]);
+      return bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength);
+    },
     remove(owner,id) {
       session(owner,id);
       if (exporting.has(id) || active?.id === id) throw Error('请等待本场录制或导出结束');
       db.prepare('DELETE FROM review_session WHERE owner=? AND id=?').run(owner,id);
     },
     async export(owner,id,destination,history) {
-      const row = session(owner,id);
+      session(owner,id);
       if (active?.id === id || exporting.has(id)) throw Error('本场仍在录制或导出');
       exporting.add(id);
       const tmp = path.join(path.dirname(destination), '.review-'+randomUUID()+'.tmp');
       try {
         const zip = new JSZip();
-        const tracks = db.prepare('SELECT source,MAX(sample+length(pcm)/2) AS samples FROM review_audio WHERE session=? GROUP BY source').all(id);
-        const lines = db.prepare('SELECT source,ms,text,question FROM review_text WHERE session=? ORDER BY ms,rowid').all(id);
-        const events = db.prepare('SELECT ms,text FROM review_event WHERE session=? ORDER BY ms,rowid').all(id);
-        const duration = Math.ceil(Math.max(row.duration ?? 0, ...tracks.map(t=>t.samples/16),lines.at(-1)?.ms ?? 0,events.at(-1)?.ms ?? 0));
-        for (const track of tracks) {
+        const data = detail(owner,id);
+        for (const source of data.tracks) {
           const chunks = db.prepare('SELECT sample,pcm FROM review_audio WHERE session=? AND source=? ORDER BY sample');
-          zip.file(track.source+'.wav', Readable.from(wav(chunks.iterate(id,track.source),duration*16)));
+          zip.file(source+'.wav', Readable.from(wav(chunks.iterate(id,source),data.duration*samplesPerMs)));
         }
-        const refs = history.filter(h=>h.sessionId===id && h.profileId===owner).reverse()
+        data.refs = history.filter(h=>h.sessionId===id && h.profileId===owner).reverse()
           .map(h=>({question:h.question,answer:h.answer}));
-        const data = {started:row.started,duration,interrupted:row.duration===null || !!row.interrupted,
-          selected:JSON.parse(row.sources),tracks:tracks.map(t=>t.source),lines,events,refs};
+        zip.file('逐字稿.txt',transcriptText(data));
         const html = fs.readFileSync(path.join(__dirname,'review-page.html'),'utf8')
           .replace('/*REVIEW_DATA*/',()=>JSON.stringify(data).replaceAll('<','\\u003c'));
         zip.file('index.html',html);
@@ -166,4 +233,4 @@ function* wav(chunks, samples) {
   }
   yield* pad(bytes);
 }
-module.exports = {openReviews};
+module.exports = {openReviews,writeQuestionExport};

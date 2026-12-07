@@ -24,7 +24,7 @@
 <p id="review-indicator" class="muted" role="status" hidden></p>
 <footer class="meeting-footer"><span class="session-status"><strong id="session-label">未开始</strong><time id="session-clock">00:00</time></span><button class="primary" id="audio-start">开始面试</button><button id="review-now" hidden>导出复盘包</button><button id="audio-end" disabled>结束面试</button><button id="audio-pause" disabled>暂停</button><button id="type-instead" hidden>本场改用打字</button></footer></div>
 <section class="transcript-card"><div class="section-head"><h2>实时转写</h2><label><input id="auto-question" type="checkbox" checked> 自动提问</label></div><div id="transcripts" class="transcripts"><p class="muted" id="transcript-empty">开始后，对方的发言将出现在这里。</p></div>
-<div class="source-panel"><h3>选择声音来源</h3><label><input type="checkbox" id="source-system" checked> 系统声音</label><div class="levels"><meter aria-label="系统音量" id="system-level" min="0" max="1" value="0"></meter><span id="system-ready">未采集</span></div><label><input type="checkbox" id="source-mic"> 我的麦克风</label><div class="levels"><meter aria-label="麦克风音量" id="mic-level" min="0" max="1" value="0"></meter><span id="mic-ready">未采集</span></div><div id="review-options" hidden><label><input type="checkbox" id="review-consent"> 双方已知情，同意将本场选中的声音录在本机</label><small>要回听学生原声，请同时勾选「我的麦克风」。</small><label><input type="checkbox" id="review-offline" disabled> 仅本地录音，不连接云端转写</label></div><div id="audio-status" class="muted">未开始采集</div><div id="asr-status" class="muted">识别服务待连接</div></div></section>
+<div class="source-panel"><h3>选择声音来源</h3><label><input type="checkbox" id="source-system" checked> 系统声音</label><div class="levels"><meter aria-label="系统音量" id="system-level" min="0" max="1" value="0"></meter><span id="system-ready">未采集</span></div><label><input type="checkbox" id="source-mic"> 我的麦克风</label><div class="levels"><meter aria-label="麦克风音量" id="mic-level" min="0" max="1" value="0"></meter><span id="mic-ready">未采集</span></div><div id="review-options" hidden><label><input type="checkbox" id="review-save"> 在本机保存本场录音和逐字稿</label><label><input type="checkbox" id="review-offline"> 仅录音，关闭本场云端转写</label><small id="review-start-note"></small></div><div id="audio-status" class="muted">未开始采集</div><div id="asr-status" class="muted">识别服务待连接</div></div></section>
 </div>
 </section>
 <section id="knowledge" class="page"><div class="section-head"><div><h2>个人资料与原答案</h2><p class="muted">导入本人简历，核对个人摘要和项目卡，再试问检查答案来源。</p></div><div><button id="resume-import" class="primary">导入简历并整理</button> <button id="doc-import">导入其他资料</button> <button id="open-trial">试问一题</button></div></div>
@@ -53,11 +53,37 @@
 <p class="hint">JSON 用 question 和 answer 字段。CSV 首行写 question,answer，可加 project、technologyVersion、role。导入后可逐题添加别名。</p>
 <p id="qa-bulk-summary" role="status"></p><div id="qa-bulk-rows" class="record-list"></div>
 <button id="qa-commit" class="primary" type="button" hidden>确认导入</button></details><details><summary>粘贴文本资料</summary><form id="doc-form"><label>标题<input id="doc-title" required></label><label>正文<textarea id="doc-text" rows="6" required></textarea></label><button type="submit">保存资料</button></form></details></div></div></section>
-<section id="history" class="page"><div class="section-head"><h2>当前人物的问答记录</h2><button id="refresh-history">刷新记录</button></div>
-<div class="history-filters"><label>面试场次 <select id="history-session"><option value="">全部场次</option></select></label>
-<label>查看方式 <select id="history-order"><option value="recent">全部问答 · 最近优先</option><option value="slowest">自动语音题 · 首句最慢优先</option></select></label></div>
-<p class="muted">首句等待从估计说完问题起，计到回答文字中首次出现句末标点。仅已完成的问答进入记录。</p>
-<div id="review-actions" hidden><button id="review-export">导出本场复盘包</button> <button id="review-delete">删除本场录制</button></div>
-<p id="history-count" class="muted" aria-live="polite"></p><div id="history-list" class="record-list"></div></section>
+<section id="history" class="page" aria-label="面试记录">
+<div class="history-filters">
+ <label>面试场次<select id="history-session" disabled><option value="">全部问答</option></select></label>
+ <label>搜索<input id="history-search" type="search" placeholder="搜索转写、问题或参考答案"></label>
+ <button id="refresh-history">刷新记录</button>
+</div>
+<div class="history-scope-status"><p id="history-status" class="muted" role="status"></p><button id="history-text-export" hidden>导出本场问答 TXT</button></div>
+<section id="review-panel" class="record" aria-labelledby="review-title" hidden>
+ <div class="section-head"><div><h2 id="review-title">录音与回听</h2><p id="review-meta" class="muted"></p></div>
+ <div id="review-actions" hidden><button id="review-export" class="primary">导出本场复盘包</button><button id="review-delete">删除本场录制</button></div></div>
+ <ul id="review-tracks"></ul>
+ <div id="review-playback" hidden>
+  <label>音源 <select id="review-source"></select></label>
+  <label class="review-position">回听位置 <output id="review-time" for="review-position">00:00</output>
+  <input id="review-position" type="range" min="0" max="0" step="1" value="0"></label>
+  <button id="review-play">播放 30 秒</button><button id="review-stop" disabled>停止</button>
+ </div>
+ <div id="review-play-status" class="muted" role="status"></div>
+ <details id="review-event-log" hidden><summary>录制与转写状态</summary><ul id="review-events"></ul></details>
+</section>
+<div id="history-content">
+ <section id="history-transcript" aria-labelledby="history-transcript-title" hidden>
+  <h2 id="history-transcript-title">双方转写</h2>
+  <div id="history-lines"></div>
+ </section>
+ <section id="history-questions" aria-labelledby="history-questions-title">
+  <div class="section-head"><h2 id="history-questions-title">问题与参考答案</h2>
+  <label>排序 <select id="history-order"><option value="time">最早优先</option><option value="recent">最近优先</option><option value="slowest">自动语音题 · 首句最慢优先</option></select></label></div>
+  <p id="history-count" class="muted" aria-live="polite"></p>
+  <div id="history-list" class="record-list"></div>
+ </section>
+</div></section>
 <section id="settings" class="page"><div class="settings-layout"><form id="settings-form" class="editor"><h2>文本回答</h2><p id="key-status" class="muted"></p><label>接口地址<input id="base-url" type="url" required placeholder="https://api.deepseek.com"></label><label>模型 ID<input id="model" required placeholder="deepseek-flash"></label><label>替换密钥（留空保留当前配置）<input id="api-key" type="password" autocomplete="off"></label><h2>语音识别</h2><p class="muted" id="asr-key-status"></p><label>语音识别模型<select id="asr-model" required></select></label><label>百炼北京业务空间地址<input id="asr-base-url" type="url" placeholder="https://ws-你的业务空间.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"></label><label>替换百炼密钥（留空保留当前密钥）<input id="asr-key" type="password" autocomplete="off"></label><h2>截图识题</h2><p class="muted">需配置支持图片的模型；文本模型不自动当作视觉模型。</p><label>图像服务接口地址<input id="vision-base-url" type="url"></label><label>图像模型 ID<input id="vision-model"></label><label>图像服务密钥<input id="vision-key" type="password" autocomplete="off"></label><button type="submit" class="primary">保存服务配置</button></form><div class="settings-notes"><h2>当前验证范围</h2><p>窗口已请求系统内容保护。腾讯会议、飞书、截图与录屏工具的实际效果需分别在接收端验证，不能仅凭此标志判断。</p><p>声音采集不等于问题识别。采集首帧、电平与云端识别状态分别显示。</p><p>文字回答的计时从提交开始；它不是从对方说完问题开始的完整语音延迟。</p><p>备份包含人物、资料和问答，不含密钥、服务设置与历史记录。</p><h3>本地数据位置</h3><p id="data-path" class="path"></p></div></div></section>
 </main><dialog id="end-dialog" aria-labelledby="end-title"><h2 id="end-title">结束本场面试？</h2><p>结束后停止计时。本场已完成的回答可在面试记录中回看。</p><div class="dialog-actions"><button id="end-dismiss" autofocus>继续面试</button><button id="end-confirm">结束面试</button></div></dialog><dialog id="image-dialog"><button id="image-close">关闭预览</button><img id="image-preview" alt="截图放大预览"></dialog><dialog id="profile-dialog"><form id="profile-form"><h2>新建人物资料</h2><label>人物名称<input id="profile-name" maxlength="100" required></label><div><button type="button" id="profile-dismiss">取消</button> <button class="primary" type="submit">创建</button></div></form></dialog><script type="module" src="ui.js"></script></body></html>

@@ -72,8 +72,8 @@ test('official workspace URL only, model and secret presence validation', () => 
 });
 
 test('the immutable registry accepts exact realtime IDs and declares working wire formats', async () => {
-  assert.equal(DEFAULT_ASR_MODEL, 'paraformer-realtime-v2');
-  assert.deepEqual(ASR_MODELS.map(entry => entry.id), [DEFAULT_ASR_MODEL, 'fun-asr-realtime']);
+  assert.equal(DEFAULT_ASR_MODEL, 'fun-asr-realtime-2026-02-28');
+  assert.deepEqual(ASR_MODELS.map(entry => entry.id), [DEFAULT_ASR_MODEL, 'qwen-audio-3.1-asr-flash-streaming', 'paraformer-realtime-v2', 'fun-asr-realtime']);
   assert.ok(Object.isFrozen(ASR_MODELS));
   for (const value of [null, undefined, '', ' fun-asr-realtime', 'fun-asr', {}, ['fun-asr-realtime']]) {
     assert.throws(() => validateASRModel(value), /识别模型/);
@@ -81,14 +81,14 @@ test('the immutable registry accepts exact realtime IDs and declares working wir
   for (const entry of ASR_MODELS) {
     assert.equal(validateASRModel(entry.id), entry.id);
     assert.ok(entry.label.trim() && Object.isFrozen(entry) && Object.isFrozen(entry.formats));
-    assert.deepEqual(entry.formats, ['pcm', 'opus']);
+    assert.deepEqual(entry.formats, entry.id==='qwen-audio-3.1-asr-flash-streaming'?['pcm']:['pcm','opus']);
     assert.throws(() => create({ model: entry.id, format: 'webm' }), /格式/);
     for (const format of entry.formats) {
       const asr = create({ model: entry.id, format });
       const socket = await startReady(asr);
       try {
         const parameters = { format, sample_rate: 16000, max_sentence_silence: 800, heartbeat: true };
-        if (entry.id === DEFAULT_ASR_MODEL) parameters.semantic_punctuation_enabled = false;
+        if (entry.id === 'paraformer-realtime-v2') parameters.semantic_punctuation_enabled = false;
         assert.equal(socket.url, 'wss://ws-test.cn-beijing.maas.aliyuncs.com/api-ws/v1/inference');
         assert.deepEqual(socket.sent[0].payload, { task_group: 'audio', task: 'asr', function: 'recognition',
           model: entry.id, parameters, input: {} });
@@ -108,7 +108,8 @@ test('legacy environment vocabulary stays with Paraformer when switching models'
   try {
     process.env[name] = 'vocab-legacy';
     for (const [model, explicit, expected] of [
-      [DEFAULT_ASR_MODEL, undefined, 'vocab-legacy'],
+      ['paraformer-realtime-v2', undefined, 'vocab-legacy'],
+      [DEFAULT_ASR_MODEL, undefined, undefined],
       ['fun-asr-realtime', undefined, undefined],
       ['fun-asr-realtime', 'vocab-fun', 'vocab-fun']
     ]) {
@@ -164,7 +165,7 @@ test('run-task gate, bounded early audio, partial/final revisions, stop rejects 
   assert.equal(socket.sent.length, 0, 'no binary before service ready');
   socket.open();
   assert.equal(socket.sent[0].payload.parameters.sample_rate, 16000);
-  assert.equal(socket.sent[0].payload.model, 'paraformer-realtime-v2');
+  assert.equal(socket.sent[0].payload.model, DEFAULT_ASR_MODEL);
   socket.event('task-started'); await pending;
   assert.ok(Buffer.isBuffer(socket.sent[1]));
   socket.sentence({ begin_time: 10, text: '测试', sentence_end: false });
@@ -218,6 +219,19 @@ test('a late final closes a known partial after the following segment is confirm
   } finally {
     await stop(asr, socket);
   }
+});
+
+test('finishing a recording accepts its last final before task-finished and rejects subsequent audio or results',async()=>{
+  const finals=[], asr=create({onTranscript:t=>finals.push(t.text)});
+  const socket=await startReady(asr);
+  const finishing=asr.stop({saveFinals:true});
+  assert.equal(asr.sendFrame(frame()),false);
+  socket.sentence({begin_time:0,text:'仍在识别',sentence_end:false});
+  socket.sentence({begin_time:0,text:'收尾的最后一句',sentence_end:true});
+  socket.event('task-finished');
+  assert.equal(await finishing,true);
+  socket.sentence({begin_time:300,text:'过期消息',sentence_end:true});
+  assert.deepEqual(finals,['收尾的最后一句']);
 });
 
 test('source isolation and cancellation signal', async () => {

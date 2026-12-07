@@ -3,11 +3,11 @@ const { contextBridge, ipcRenderer } = require('electron');
 const channels = new Set(['window:to-tray','app:info', 'profiles:list', 'profiles:save', 'profiles:delete',
   'documents:list', 'documents:save', 'documents:delete', 'documents:import',
   'qa:list', 'qa:save', 'qa:delete', 'qa:preview', 'qa:import', 'knowledge:search', 'common:list',
-  'review:begin','review:finish','review:list','review:export','review:delete',
+  'review:begin','review:finish','review:list','review:detail','review:clip','review:export','review:export-qa','review:delete',
   'history:list', 'history:delete', 'settings:get', 'settings:save',
   'answer:start', 'answer:trial', 'answer:cancel', 'answer:first-sentence', 'capture:start', 'capture:displays', 'backup:export', 'backup:import',
-  'asr:start', 'asr:stop']);
-const events = new Set(['answer:event', 'capture:result', 'capture:cancelled', 'capture:error', 'asr:transcript', 'asr:status','review:error']);
+  'asr:start', 'asr:stop','asr:finish']);
+const events = new Set(['answer:event', 'capture:result', 'capture:cancelled', 'capture:error', 'asr:transcript', 'asr:drained','asr:status','review:error']);
 contextBridge.exposeInMainWorld('assistant', {
   invoke(channel, value) {
     if (!channels.has(channel)) throw new Error('不支持的操作');

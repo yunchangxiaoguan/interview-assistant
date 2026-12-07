@@ -1,4 +1,4 @@
-const { app, ipcMain, globalShortcut, desktopCapturer, safeStorage, dialog, Tray, Menu, nativeImage } = require('electron');
+const { app, ipcMain, globalShortcut, desktopCapturer, safeStorage, dialog, Tray, Menu, nativeImage, net } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
@@ -16,10 +16,11 @@ app.setName('Interview Assistant Local');
 if (selfTest) app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'interview-assistant-test-')));
 let win, store, settings, capture, tray, trayMenu, activeAnswer, asrEpoch=0;
 const recognizers = new Map();
+let asrSession;
 function send(channel, value) { if (win && !win.isDestroyed()) win.webContents.send(channel, value); }
 function trusted(event) { return win && !win.isDestroyed() && event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame; }
 function stopAnswer() { if(activeAnswer){send('answer:event',{requestId:activeAnswer.requestId,profileId:activeAnswer.profileId,status:'cancelled'});activeAnswer.controller.abort();}activeAnswer = null; }
-function stopASR() { ++asrEpoch; for (const asr of recognizers.values()) asr.stop(); recognizers.clear(); }
+function stopASR() { ++asrEpoch; asrSession=null; for (const asr of recognizers.values()) asr.stop(); recognizers.clear(); }
 function handle(channel, fn) {
   ipcMain.handle(channel, async (event, value) => {
     if (!trusted(event)) throw new Error('拒绝来自其他窗口的请求');
@@ -91,6 +92,7 @@ async function startAnswer(value) {
         if (images.length && (!config.visionBaseURL || !config.visionModel || !config.visionKey)) throw new Error('截图已保留在本地内存；请在服务设置中填写支持图像的模型，才会上传识题');
         answer=await streamAnswer({baseURL:images.length?config.visionBaseURL:config.baseURL,model:images.length?config.visionModel:config.model,
           apiKey:images.length?config.visionKey:config.apiKey,signal:controller.signal,
+          ...(process.platform==='win32' && {fetchFn:(url,options)=>net.fetch(url,{...options,credentials:'omit'})}),
           messages:mode==='recognize'?buildRecognitionMessages(images):buildMessages({question:topicQuestion,items:result.items,previous,conditions:applicable,images,uncertainTerm}),
           onText:text=>{firstTokenMs??=performance.now()-started;emit({status:'append',text,firstTokenMs});}});
         if(mode==='answer' && hasSourceContradiction(answer,result.items)){
@@ -183,12 +185,23 @@ async function boot() {
   });
   handle('review:finish',v=>{store.reviews.finish(v.sessionId,v.ms);return true;});
   handle('review:list',owner=>store.reviews.list(owner));
+  handle('review:detail',({profileId,sessionId})=>store.reviews.detail(profileId,sessionId));
+  handle('review:clip',({profileId,sessionId,source,ms})=>store.reviews.clip(profileId,sessionId,source,ms));
   handle('review:delete',v=>{store.reviews.remove(v.profileId,v.sessionId);return true;});
   handle('review:export',async({profileId,sessionId})=>{
     if (!store.reviews.list(profileId).some(s=>s.id===sessionId)) throw Error('未找到当前人物的录制场次');
     const chosen=await dialog.showSaveDialog(win,{title:'导出本场复盘包',defaultPath:'面试复盘-'+sessionId.slice(0,8)+'.zip',filters:[{name:'复盘包',extensions:['zip']}]});
     if(chosen.canceled)return null;
     await store.reviews.export(profileId,sessionId,chosen.filePath,store.listHistory(profileId));
+    return {file:chosen.filePath};
+  });
+  handle('review:export-qa',async({profileId,sessionId})=>{
+    if(typeof sessionId!=='string')throw Error('未找到当前人物的问答场次');
+    const rows=store.listHistory(profileId).filter(row=>(row.sessionId||'')===sessionId).reverse();
+    if(!rows.length)throw Error('当前范围没有可导出的问答');
+    const chosen=await dialog.showSaveDialog(win,{title:'导出问答 TXT',defaultPath:'面试问答.txt',filters:[{name:'UTF-8 文本',extensions:['txt']}]});
+    if(chosen.canceled)return null;
+    await require('./review.cjs').writeQuestionExport(chosen.filePath,rows);
     return {file:chosen.filePath};
   });
   win.webContents.on('render-process-gone',()=>store?.reviews.interrupt());
@@ -214,9 +227,22 @@ async function boot() {
     const {createASR,resolveASRURL}=require('./asr.cjs');
     const asrConfig=settings.secrets(),apiKey=asrConfig.asrKey;if(!apiKey)throw new Error('请在「服务设置 → 语音识别」中配置百炼密钥');
     const epoch=asrEpoch;
+    asrSession={sessionId:v.sessionId,generation:v.generation};
     try {
+      const endpoint=resolveASRURL(asrConfig.asrBaseURL);
+      let agent;
+      if(process.platform==='win32'){
+        const route=(await win.webContents.session.resolveProxy(endpoint)).split(';')[0].trim();
+        if(epoch!==asrEpoch || !asrSession)return {ready:false};
+        if(route && route!=='DIRECT'){
+          const proxy=/^(PROXY|HTTPS) ([\w.-]+|\[[a-fA-F0-9:]+\]):(\d+)$/i.exec(route);
+          if(!proxy)throw new Error('语音连接需要直连或 Windows HTTP(S) 代理，请核对系统代理设置');
+          const proxyURL=(proxy[1].toUpperCase()==='HTTPS'?'https://':'http://')+proxy[2]+':'+proxy[3];
+          agent=new (require('node:https').Agent)({proxyEnv:{HTTPS_PROXY:proxyURL}});
+        }
+      }
       await Promise.all([...new Set(v.sources)].map(async source=>{
-        const asr=createASR({apiKey,url:resolveASRURL(asrConfig.asrBaseURL),model:asrConfig.asrModel,format:v.format||'pcm',
+        const asr=createASR({apiKey,url:endpoint,model:asrConfig.asrModel,format:v.format||'pcm',agent,
           onTranscript:t=>{if(epoch===asrEpoch)send('asr:transcript',t);},onStatus:s=>{if(epoch===asrEpoch)send('asr:status',{source,...s});}});
         recognizers.set(source,asr);
         await asr.start({sessionId:v.sessionId,generation:v.generation,source});
@@ -225,6 +251,19 @@ async function boot() {
     } catch(e){if(epoch===asrEpoch)stopASR();throw e;}
   });
   handle('asr:stop',()=>{stopASR();return true;});
+  handle('asr:finish',async({sessionId,generation})=>{
+    if(!asrSession || asrSession.sessionId!==sessionId || asrSession.generation!==generation){
+      send('asr:drained',{sessionId,generation,ok:false});
+      return false;
+    }
+    asrSession=null;
+    const closing=[...recognizers.values()];recognizers.clear();
+    const results=await Promise.all(closing.map(asr=>asr.stop({saveFinals:true})));
+    // Deliver the fence on the same renderer event stream as the final utterances.
+    // An invoke reply alone can overtake webContents.send on Windows.
+    send('asr:drained',{sessionId,generation,ok:results.every(result=>result===true)});
+    return true;
+  });
   ipcMain.on('asr:frame',(event,frame)=>{if(!trusted(event) || !frame || !['system','mic'].includes(frame.source))return;try{recognizers.get(frame.source)?.sendFrame(frame);}catch{send('asr:status',{source:frame.source,state:'error',message:'音频发送失败，请暂停后重试'});}});
   handle('backup:export',async()=>{
     const chosen=await dialog.showSaveDialog(win,{title:'备份本地资料（不含密钥）',defaultPath:'面试助手资料备份.json',filters:[{name:'资料备份',extensions:['json']}]});

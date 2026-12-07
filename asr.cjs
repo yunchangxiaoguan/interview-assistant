@@ -5,11 +5,14 @@ const MAX_FRAME_BYTES = MAX_FRAME_SAMPLES * 2;
 const UPLOAD_GRACE_MS = 200; // At most two more typical frames while the socket drains.
 const WIRE_ALLOWANCE_PER_FRAME = 16; // Client WebSocket framing, including masking.
 
-const DEFAULT_ASR_MODEL = 'paraformer-realtime-v2';
+const PARAFORMER_MODEL = 'paraformer-realtime-v2';
+const DEFAULT_ASR_MODEL = 'fun-asr-realtime-2026-02-28';
 const FUN_ASR_MODEL = 'fun-asr-realtime';
 const formats = Object.freeze(['pcm', 'opus']);
 const ASR_MODELS = Object.freeze([
-  Object.freeze({ id: DEFAULT_ASR_MODEL, label: 'Paraformer 实时 v2', formats }),
+  Object.freeze({ id: DEFAULT_ASR_MODEL, label: 'Fun-ASR 实时（推荐 · 2026-02-28）', preferredFormat:'pcm', formats }),
+  Object.freeze({ id: 'qwen-audio-3.1-asr-flash-streaming', label: '千问 Audio 3.1 实时（技术词优先）', formats:Object.freeze(['pcm']) }),
+  Object.freeze({ id: PARAFORMER_MODEL, label: 'Paraformer 实时 v2', formats }),
   Object.freeze({ id: FUN_ASR_MODEL, label: 'Fun-ASR 实时（中英文）', formats })
 ]);
 
@@ -44,8 +47,8 @@ function createASR({ apiKey = process.env.DASHSCOPE_API_KEY,
   format = 'pcm',
   // Legacy environment vocabularies were created for Paraformer. An explicit
   // vocabularyId must be provisioned for the selected model and workspace.
-  vocabularyId = model === DEFAULT_ASR_MODEL ? process.env.DASHSCOPE_ASR_VOCABULARY_ID || '' : '',
-  onTranscript = () => {}, onStatus = () => {}, WebSocketImpl,
+  vocabularyId = model === PARAFORMER_MODEL ? process.env.DASHSCOPE_ASR_VOCABULARY_ID || '' : '',
+  onTranscript = () => {}, onStatus = () => {}, WebSocketImpl, agent,
   connectTimeoutMs = 10000, maxBufferAgeMs = 1000, maxBufferedBytes = 32000,
   idleTimeoutMs = 30000 } = {}) {
   if (typeof apiKey !== 'string' || !apiKey.trim()) throw new Error('未配置百炼API密钥');
@@ -151,7 +154,7 @@ function createASR({ apiKey = process.env.DASHSCOPE_API_KEY,
     const final = sentence.sentence_end === true;
     // Fun-ASR can refine begin_time while retaining the same sentence_id.
     const id = sentence.sentence_id;
-    const key = model === FUN_ASR_MODEL && Number.isSafeInteger(id) && id > 0 ? `s${id}` : begin;
+    const key = model !== PARAFORMER_MODEL && Number.isSafeInteger(id) && id > 0 ? `s${id}` : begin;
     const previous = task.segments.get(key);
     // Older known fragments can still finish or be revised after a following fragment.
     if (begin < task.latestFinalBegin && !(final && previous)) return;
@@ -188,7 +191,7 @@ function createASR({ apiKey = process.env.DASHSCOPE_API_KEY,
     signal?.addEventListener('abort', task.abortListener, { once: true });
     status(task, 'connecting', 'ASR_CONNECTING', '正在连接百炼语音识别');
     try {
-      task.ws = new WS(endpoint, { headers: { Authorization: `Bearer ${apiKey.trim()}` },
+      task.ws = new WS(endpoint, { agent, headers: { Authorization: `Bearer ${apiKey.trim()}` },
         // PCM is already capped at 32 KB/s. Avoid queuing audio behind optional WebSocket compression.
         handshakeTimeout: connectTimeoutMs, followRedirects: false, perMessageDeflate: false, maxPayload: 1024 * 1024 });
     } catch { fail(task, 'ASR_CONNECT_FAILED', '无法创建识别连接'); return ready; }
@@ -198,7 +201,7 @@ function createASR({ apiKey = process.env.DASHSCOPE_API_KEY,
         task_group: 'audio', task: 'asr', function: 'recognition', model,
         // https://help.aliyun.com/zh/model-studio/vocabulary-http-api
         parameters: { format, sample_rate: 16000, heartbeat: true, max_sentence_silence: 800,
-          ...(model === DEFAULT_ASR_MODEL && { semantic_punctuation_enabled: false }),
+          ...(model === PARAFORMER_MODEL && { semantic_punctuation_enabled: false }),
           ...(hotwords && { vocabulary_id: hotwords }) }, input: {}
       } });
     });
@@ -209,6 +212,10 @@ function createASR({ apiKey = process.env.DASHSCOPE_API_KEY,
       if (event?.header?.task_id !== task.taskId) return;
       const type = event.header.event;
       if (type === 'task-finished' && task.finishing) { task.finishClose?.(); return; }
+      if (task.finishing && task.saveFinals && type === 'result-generated' && event.payload?.output?.sentence?.sentence_end === true) {
+        transcript(task,event);
+        return;
+      }
       if (active !== task || !task.accepting) return;
       if (type === 'task-failed') {
         // Only report known codes. Both remote fields may echo request content.
@@ -252,7 +259,7 @@ function createASR({ apiKey = process.env.DASHSCOPE_API_KEY,
     });
     task.ws.on('error', () => fail(task, 'ASR_CONNECTION_ERROR', '识别连接失败，请检查凭据、地域、网络及服务权限'));
     task.ws.on('close', () => {
-      task.finishClose?.();
+      task.finishClose?.(false);
       fail(task, 'ASR_DISCONNECTED', '识别连接已断开，请重新开始');
     });
     return ready;
@@ -295,24 +302,24 @@ function createASR({ apiKey = process.env.DASHSCOPE_API_KEY,
     task.queue.push({ bytes: Buffer.from(bytes), pcmBytes, at: performance.now() }); task.queueBytes += pcmBytes;
     return true;
   }
-  function stop() {
+  function stop({saveFinals = false} = {}) {
     const task = active;
     if (!task) return Promise.resolve();
     active = null; task.accepting = false; task.queue.length = 0; task.queueBytes = 0;
     clearTimers(task);
     task.reject(Object.assign(new Error('识别已取消'), { code: 'ASR_CANCELLED' }));
-    status(task, 'stopped', 'ASR_STOPPED', '识别已停止，迟到结果将被丢弃');
+    status(task, 'stopped', 'ASR_STOPPED', saveFinals ? '正在保存最后一段转写' : '识别已停止');
     if (!task.ready || task.ws?.readyState !== 1) { terminate(task); return Promise.resolve(); }
-    task.finishing = true;
+    task.finishing = true; task.saveFinals = saveFinals;
     return new Promise(resolve => {
-      const timer = setTimeout(() => task.finishClose(), 1500);
-      task.finishClose = () => {
+      const timer = setTimeout(() => task.finishClose(false), saveFinals ? 3500 : 1500);
+      task.finishClose = (finalized = true) => {
         if (!task.finishing) return;
         task.finishing = false; clearTimeout(timer);
-        terminate(task); resolve();
+        terminate(task); resolve(finalized);
       };
       try { task.ws.send(JSON.stringify({ header: { action: 'finish-task', task_id: task.taskId, streaming: 'duplex' }, payload: { input: {} } })); }
-      catch { task.finishClose(); }
+      catch { task.finishClose(false); }
     });
   }
   return { start, sendFrame, stop };

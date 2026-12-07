@@ -224,7 +224,9 @@ async function run({app,win,store,dataPath,tray,trayMenu}){
 }
 // Offline regression through the real renderer and IPC. Only ASR delivery and image model output are synthetic.
 async function runSubmissionCheck({app,win,store,dataPath,settings}){
- const http=require('node:http'),output=path.join(__dirname,'artifacts','submission-ui-check.json');
+ const http=require('node:http');
+ const outputArg=process.argv.find(arg=>arg.startsWith('--self-test-output='));
+ const output=outputArg?path.resolve(outputArg.slice('--self-test-output='.length)):path.join(__dirname,'artifacts','submission-ui-check.json');
  const evaluate=code=>win.webContents.executeJavaScript(code,true),sleep=ms=>new Promise(r=>setTimeout(r,ms));
  const originalSecrets=settings.secrets;let requests=0,lastPrompt;
  const packet=content=>'data: '+JSON.stringify({choices:[{delta:{content}}]})+'\n\n';
@@ -315,7 +317,10 @@ async function runSubmissionCheck({app,win,store,dataPath,settings}){
   await win.loadFile(path.join(__dirname,'index.html'));
   await wait("document.body.dataset.ready==='true' && document.querySelectorAll('#profile option').length===2");
   if(await evaluate("document.getElementById('profile').value")!==profileId)await select('profile',profileId);
-  await evaluate("document.querySelector('[data-page=history]').click()");await wait("document.querySelectorAll('#history-list > details').length===15");
+  await evaluate("document.querySelector('[data-page=history]').click()");
+  await wait("document.querySelectorAll('#history-session option').length===3");
+  assert.notEqual(await evaluate("document.getElementById('history-session').value"),'');
+  await select('history-session','');await wait("document.querySelectorAll('#history-list > details').length===15");
   const summaries=await evaluate("[...document.querySelectorAll('#history-list > details > summary')].map(n=>n.textContent)");
   for(const source of ['system','manual','image'])assert.ok(summaries.find(s=>s.startsWith('旧记录 '+source)).includes('提交方式未知'));
   assert.ok(summaries.find(s=>s.startsWith('旧记录 missing')).includes('来源未知'));
@@ -350,7 +355,15 @@ async function runSubmissionCheck({app,win,store,dataPath,settings}){
     this._open=async source=>{if(source==='mic')await new Promise(resolve=>{window.finishSyntheticMic=resolve;});};
     return start.call(this,options);
    };})()`);
-  await click('enter-meeting');await click('source-mic');await click('audio-start');
+  await click('enter-meeting');
+  // Exercise the opt-out path: lost ASR goes to manual input when no local recording is active.
+  if(process.platform==='win32'){
+   assert.deepEqual(await evaluate("['source-system','source-mic','review-save','review-offline'].map(id=>document.getElementById(id).checked)"),[true,true,true,false]);
+   assert.match(await evaluate("document.getElementById('audio-start').textContent"),/双方已同意/);
+   await click('review-save');
+  }
+  if(!await evaluate("document.getElementById('source-mic').checked"))await click('source-mic');
+  await click('audio-start');
   await wait('document.body.dataset.sessionState==="starting" && !!window.finishSyntheticMic');
   captureId=await evaluate('window.syntheticCaptureId');
   const spoken='讲一下你对mcp的理解', beforeMcp=requests, rowsBefore=store.listHistory(other).length;

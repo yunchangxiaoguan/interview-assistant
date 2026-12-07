@@ -49,7 +49,10 @@ const { installCapturePermissions } = require('./capture-main.cjs');
   processor.process([[new Float32Array(300).fill(0.5)]]);
   processor.port.onmessage({ data: 'flush' });
   assert.equal(workletMessages[0].validSamples, 100);
-  processor.port.onmessage({ data: 'stop' });
+  processor.process([[new Float32Array(60).fill(0.2)]]);
+  processor.port.onmessage({ data: 'finish' });
+  assert.equal(workletMessages.at(-2).validSamples,20);
+  assert.equal(workletMessages.at(-1),'finished');
   assert.equal(processor.process([[new Float32Array(128)]]), false);
 
   const handlers = {};
@@ -139,6 +142,13 @@ const { installCapturePermissions } = require('./capture-main.cjs');
   await assert.rejects(capture.start({ system: true, mic: true }), /synthetic unavailable/);
   assert.equal(capture.state, 'error');
   assert.ok(streams.every(stream => stream.getTracks().every(track => track.readyState === 'ended')), 'partial startup releases first source');
+  await capture.start({system:true,mic:true,keepAvailable:true});
+  assert.equal(capture.state,'capturing');
+  assert.equal(capture.sources.mic.state,'device-lost');
+  emitFrame(nodes.at(-1).port.onmessage);
+  assert.equal(frames.at(-1).source,'system');
+  assert.ok(capture.sources.system.firstFrame);
+  await capture.end();
 
   let resolvePermission;
   deviceMethods.getUserMedia = () => new Promise(resolve => { resolvePermission = resolve; });

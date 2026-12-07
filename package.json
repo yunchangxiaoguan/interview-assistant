@@ -1,6 +1,6 @@
 {
   "name": "interview-assistant-local",
-  "version": "0.10.7",
+  "version": "0.10.8",
   "private": true,
   "description": "Local desktop assistant for interview practice",
   "main": "main.cjs",

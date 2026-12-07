@@ -60,8 +60,9 @@ exports.run=async({app,win,store,dataPath})=>{
  await click('[data-page="settings"]');await wait(`document.getElementById('model').value.length>0`);
  assert.equal(await js(`document.getElementById('api-key').value`),'');checks.push('Settings show configuration without exposing secrets');
  const speechChoices=await js(`Array.from(document.querySelectorAll('#asr-model option'),o=>o.value)`);
- assert.ok(speechChoices.length>=2);assert.equal(await js(`document.getElementById('asr-model').value`),'paraformer-realtime-v2');
- const alternative=speechChoices.find(id=>id!=='paraformer-realtime-v2');
+ const {DEFAULT_ASR_MODEL}=require('./asr.cjs');
+ assert.ok(speechChoices.length>=3);assert.equal(await js(`document.getElementById('asr-model').value`),DEFAULT_ASR_MODEL);
+ const alternative=speechChoices.find(id=>id!==DEFAULT_ASR_MODEL);
  await js(`document.getElementById('asr-model').value=${JSON.stringify(alternative)}`);
  await js(`document.getElementById('api-key').value='synthetic-test-key-only';document.getElementById('settings-form').requestSubmit()`);
  await wait(`document.getElementById('notice').textContent.includes('服务设置已保存')`);
