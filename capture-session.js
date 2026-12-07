@@ -63,6 +63,7 @@ class CaptureProcessor extends AudioWorkletProcessor {
     this.encoder = new PCM16Encoder(sampleRate, frame => this.port.postMessage(frame, [frame.data]));
     this.port.onmessage = event => {
       if (event.data === 'flush') this.encoder.flush();
+      if (event.data === 'finish') { this.stopped = true; this.encoder.flush(); this.port.postMessage('finished'); }
       if (event.data === 'stop') this.stopped = true;
     };
   }
@@ -94,10 +95,11 @@ export class CaptureSession {
     this.onStatus({ state: this.state, sessionId: this.sessionId, generation: this.generation,
       sources: structuredClone(this.sources), message });
   }
-  async start({ system = true, mic = false } = {}) {
+  async start({ system = true, mic = false, keepAvailable = false } = {}) {
     if (this._pending || !['idle', 'ended', 'error'].includes(this.state)) throw new Error('请先结束当前采集');
     if (!system && !mic) throw new Error('请至少选择一种声音来源');
     this.options = { system: !!system, mic: !!mic };
+    this.allowPartial = keepAvailable && system && mic;
     this.sessionId = crypto.randomUUID();
     this.generation = 0;
     return this._startGeneration();
@@ -121,12 +123,19 @@ export class CaptureSession {
         if (epoch === this._epoch) this._status('系统音频设备发生变化，请核对声音来源及电平，必要时暂停再继续');
       };
       navigator.mediaDevices.addEventListener?.('devicechange', this._deviceListener);
+      let deviceError;
       for (const source of ['system', 'mic']) {
         if (!this.options[source]) continue;
         if (epoch !== this._epoch) return;
-        await this._open(source, epoch, generation);
+        try { await this._open(source, epoch, generation); }
+        catch(error){
+          if (!this.allowPartial || epoch !== this._epoch) throw error;
+          deviceError=error;
+          await this._loseSource(source);
+        }
       }
       if (epoch !== this._epoch) return;
+      if (deviceError && !this.resources.length) throw deviceError;
       this.state = 'capturing';
       this._status('音频设备已启动；请查看各来源首帧状态');
     } catch (error) {
@@ -150,7 +159,7 @@ export class CaptureSession {
           sampleRate: 16000, channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true
         } });
     if (epoch !== this._epoch) { stream.getTracks().forEach(track => track.stop()); return; }
-    const resource = { stream, listeners: [] };
+    const resource = { source, stream, listeners: [] };
     this.resources.push(resource);
     // getDisplayMedia requires a video track. It is never displayed or read.
     stream.getVideoTracks().forEach(track => track.stop());
@@ -159,6 +168,10 @@ export class CaptureSession {
     for (const track of tracks) {
       const ended = () => {
         if (epoch !== this._epoch) return;
+        if (this.allowPartial && this.resources.some(r => r.source !== source)) {
+          this._loseSource(source);
+          return;
+        }
         ++this._epoch;
         this._abort.abort();
         this.state = 'error';
@@ -181,6 +194,7 @@ export class CaptureSession {
     let samples = 0;
     let firstStartMs;
     resource.node.port.onmessage = ({ data: frame }) => {
+      if (frame === 'finished') { resource.finished?.(); return; }
       if (epoch !== this._epoch || !['preparing', 'capturing'].includes(this.state)) return;
       if (!(frame.data instanceof ArrayBuffer) || !Number.isInteger(frame.validSamples)
         || frame.validSamples < 1 || frame.validSamples > 1600 || frame.data.byteLength !== frame.validSamples * 2) return;
@@ -209,6 +223,13 @@ export class CaptureSession {
     this._status('已暂停；当前请求已失效');
     await this._release();
   }
+  async flushTail() {
+    await Promise.all(this.resources.filter(r=>r.node).map(resource=>new Promise(resolve=>{
+      const timer=setTimeout(resolve,400);
+      resource.finished=()=>{clearTimeout(timer);resolve();};
+      resource.node.port.postMessage('finish');
+    })));
+  }
   async resume() {
     if (this.state !== 'paused') throw new Error('仅暂停状态可以继续');
     if (this._pending) throw new Error('设备请求仍在结束，请稍后重试');
@@ -230,7 +251,16 @@ export class CaptureSession {
       navigator.mediaDevices.removeEventListener?.('devicechange', this._deviceListener);
       this._deviceListener = null;
     }
-    const resources = this.resources.splice(0);
+    return this._closeResources(this.resources.splice(0));
+  }
+  _loseSource(source) {
+    const missing=this.resources.filter(r=>r.source===source);
+    this.resources=this.resources.filter(r=>r.source!==source);
+    this.sources[source]={state:'device-lost',firstFrame:false,level:0};
+    this._status((source==='system'?'系统声音':'麦克风')+'不可用，请检查设备与权限。');
+    return this._closeResources(missing);
+  }
+  _closeResources(resources) {
     const closing = resources.map(resource => {
       for (const [track, callback] of resource.listeners) track.removeEventListener('ended', callback);
       resource.stream.getTracks().forEach(track => track.stop());

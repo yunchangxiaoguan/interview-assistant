@@ -59,8 +59,15 @@ exports.run=async({app,win,store,dataPath})=>{
  assert.equal(store.listProfiles().length,2);assert.equal(store.listQA(store.listProfiles()[1].id).length,0);checks.push('New profile dialog and profile isolation');
  await click('[data-page="settings"]');await wait(`document.getElementById('model').value.length>0`);
  assert.equal(await js(`document.getElementById('api-key').value`),'');checks.push('Settings show configuration without exposing secrets');
+ const speechChoices=await js(`Array.from(document.querySelectorAll('#asr-model option'),o=>o.value)`);
+ const {DEFAULT_ASR_MODEL}=require('./asr.cjs');
+ assert.ok(speechChoices.length>=3);assert.equal(await js(`document.getElementById('asr-model').value`),DEFAULT_ASR_MODEL);
+ const alternative=speechChoices.find(id=>id!==DEFAULT_ASR_MODEL);
+ await js(`document.getElementById('asr-model').value=${JSON.stringify(alternative)}`);
  await js(`document.getElementById('api-key').value='synthetic-test-key-only';document.getElementById('settings-form').requestSubmit()`);
  await wait(`document.getElementById('notice').textContent.includes('服务设置已保存')`);
+ assert.equal(JSON.parse(fs.readFileSync(path.join(dataPath,'services.json'),'utf8')).asrModel,alternative);
+ checks.push('A separate speech recognition model can be selected and saved through the desktop form');
  assert.ok(!fs.readFileSync(path.join(dataPath,'services.json'),'utf8').includes('synthetic-test-key-only'));
  assert.equal(await js(`document.getElementById('api-key').value`),'');checks.push('Real Windows safeStorage encrypts synthetic credential and clears password field');
  const result={passed:true,checks,scope:'Synthetic data in manual mode through actual Electron UI and IPC; no device capture, desktop screenshot, cloud request, or meeting receiver check',electron:process.versions.electron,node:process.versions.node,testDataPath:dataPath};

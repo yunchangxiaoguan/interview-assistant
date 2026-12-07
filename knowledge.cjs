@@ -65,6 +65,17 @@ function terms(value) {
   }
   return result;
 }
+// An overlapping character pair such as "什么" or "库为" is not evidence
+// that two independent technical questions are about the same subject.
+const wordSegmenter=new Intl.Segmenter('zh-CN',{granularity:'word'});
+const questionFiller=new Set('为什么 为何 什么 怎么 怎么样 如何 怎样 有没有 能不能 能否 是否 哪些 哪种 哪个 多少 一般 通常 使用 具体 需要 可以 应该 作用 区别 不同 方法 问题 方式 实现 这个 那个 如果 回答 请问 请说 介绍 说明 一下 分别 主要'.split(' '));
+function subjectWords(text) {
+  const words=new Set();
+  for(const {segment,isWordLike} of wordSegmenter.segment(text.toLowerCase())){
+    if(isWordLike && segment.length>=2 && !questionFiller.has(segment) && /[a-z\p{Script=Han}]/u.test(segment))words.add(segment);
+  }
+  return words;
+}
 // Use only source labels and interviewer questions, never generated answer text.
 const projectFollowup = /(?:你|您|个人|本人).{0,12}(?:负责|分工|职责|贡献|承担)|(?:你们?|您|本人|简历)(?:的|做过的|参与的|负责的|上的|里的)?项目|你们(?:当时|的|最终|实测|上线后|项目的)*\s*(?:准确率|召回率|吞吐量|QPS|指标|为什么(?:没)?[用选])|(?:这个|该|上述|刚才的)项目|^(?:那(?:么)?|然后|具体|实际|最后|最终|项目|你的|其中|主要|最大的|在这个项目中|在这里面|这块|[，,\s])*(?:你.{0,8}做了什么|职责|成果|贡献|结果|效果|指标|技术难点|难点|挑战|收益|落地情况|负责哪|怎么验收|怎么衡量|如何衡量)/iu;
 const contextualFollowup=/^(?:那|那么|如果|那如果).{0,32}(?:翻.{0,3}倍|扩大|增加|上线以后|换一种方案).{0,24}(?:呢|怎么|如何|办)/u;
@@ -83,7 +94,7 @@ function isPlainIntroduction(value) {
 }
 const backgroundQuestion = /自我介绍|(?:介绍|说说|讲讲|聊聊|谈谈)(?:一下|下)?(?:你|您)自己(?!的?(?:负责|开发|参与|做|实现|维护|编写|写|主导|搭建|设计))|(?:你|您)(?:自己)?(?:的|最|个人|主要|比较|有何|有什么|有哪些)*(?:擅长|优势|强项|工作背景|专业背景|从业背景)/u;
 function isPersonalAdvice(request) {
-  const interviewTopic=/简历|履历|自我介绍|介绍自己|项目经历|项目职责|个人优势|个人经历|工作经历|离职|谈薪|薪资|薪酬|到岗|入职|职业规划|面试题/u;
+  const interviewTopic=/简历|履历|自我介绍|介绍自己|项目经历|项目职责|个人优势|个人经历|工作经历|离职|谈薪|薪资|薪酬|工资|出差|带团队|管理经验|到岗|入职|职业规划|面试题/u;
   return interviewTopic.test(request) && /(?:如何|怎样|怎么)(?:写|准备|回答|组织|表述|描述|练习|计算)|(?:范文|模板|写法|话术|答题思路)|(?:举|给)(?:我)?(?:一)?个(?:通用)?(?:例句|范例|示例)|(?:通常|一般)(?:多长|如何|怎样|怎么|多少)/u.test(request);
 }
 const skipIntroduction = /(?:不(?:要|用|必|需要)?|别|跳过)(?:再|做|讲|说|谈|进行)*自我介绍/u;
@@ -93,7 +104,10 @@ const experienceTopics = [
   {ask:/(?:为什么|为何|因何).{0,10}(?:离职|跳槽|离开)|(?:离职|跳槽|离开.{0,8}(?:公司|单位|东家)).{0,8}(?:原因|理由|为什么)/, fact:/离职原因|离职理由|跳槽原因|因为.+(?:离职|离开)|(?:离职|离开.+)(?:是)?因为/},
   {ask:/(?:几月|哪年|何时|什么时候).{0,8}离职|离职.{0,5}(?:时间|日期)/, fact:/离职(?:时间|日期)[：:]|(?:年|月|日)离职/},
   {ask:/(?:期望|预期|希望|意向|目标).{0,6}(?:薪酬|薪资|薪水|月薪|年薪|工资|待遇)|(?:薪酬|薪资|薪水|月薪|年薪|工资|待遇).{0,6}(?:期望|预期|要求)/, fact:/(?:期望|预期|希望|意向|目标)(?:的)?(?:薪酬|薪资|薪水|月薪|年薪|工资|待遇)|(?:薪酬|薪资|薪水|月薪|年薪|工资)预期[：:]/},
-  {ask:/(?:上一[家份]|上份|上一任|前一份).{0,12}(?:薪酬|薪资|薪水|月薪|年薪|工资)/, fact:/(?:上一[家份]|上份|前一份).{0,10}(?:薪酬|薪资|薪水|月薪|年薪|工资)[：:为是]/},
+  {ask:/(?:上一[家份]|上[家份]|上一任|前一份|以前|之前).{0,18}(?:薪酬|薪资|薪水|月薪|年薪|工资|税前|税后|到手|拿到手)/, fact:/(?:上一[家份]|上[家份]|前一份).{0,10}(?:薪酬|薪资|薪水|月薪|年薪|工资|到手收入)[：:为是]/},
+  {ask:/(?:上(?:一)?家(?:公司|单位|企业)?|原单位|前(?:雇主|东家)|(?:之前|以前).{0,6}(?:公司|单位)).{0,10}(?:叫|名称|哪家|哪一?个单位)|(?:以前|之前|上一份工作).{0,8}(?:在|的)?哪(?:一)?家(?:公司|单位|企业)/, fact:/(?:上一家公司|上家公司|上家单位|前雇主|前东家|原单位)(?:名称)?[：:是为]/},
+  {ask:/(?:接受|适应|愿意|能否|能不能|能.{0,3}吗).{0,8}出差|出差.{0,7}(?:接受|意愿|愿意|可以吗)/, fact:/(?:出差意愿|出差安排)[：:]|(?:可以|愿意|接受|不能|无法|不愿意|不接受)(?:接受)?(?:短期|长期|异地|外地|偶尔|频繁|经常)?出差/},
+  {ask:/(?:带|管|管理|带领)(?:过|了|的).{0,12}(?:几人|几个|多少|多大)|(?:带过|管理过|带领过).{0,10}团队.{0,6}(?:人数|规模)/, fact:/(?:直接下属(?:人数)?|带队人数|带队规模|管理人数)[：:]|(?:带过|带领过|管理过)[\d一二两三四五六七八九十]+(?:名|人|个)/},
   {ask:/到岗|入职时间|开始上班|何时入职|多久.{0,5}入职/, fact:/(?:到岗|入职)(?:时间|日期|周期)|(?:可|能|可以|能够|预计).{0,8}(?:到岗|入职)|(?:随时|[天周月日]后?)(?:到岗|入职)/},
   {ask:/职业规划|职业目标|未来.{0,8}(?:规划|发展方向)/, fact:/职业规划|职业目标|我的.{0,6}发展方向/},
   {ask:/学历|毕业.{0,5}(?:院校|学校|大学)|什么专业/, fact:/学历[：:]|毕业[于院学]|所学专业[：:]/},
@@ -101,7 +115,12 @@ const experienceTopics = [
 ];
 const ownImplementation = /(?:你|您|本人)(?:在[^，,。？！?]{1,24}?)?(?:自己|个人|手里|这边|具体|主要|实际|亲自|当时|独立|参与|来|所|都)*(?:编写|开发|实现|维护|写|做)(?:了|的|是|过|哪|什么|多少|怎样|怎么|如何)/u;
 const measuredResult = /^(?:那么?[，,\s]*)?(?:你们)?(?:当时|实际|实测|最终|线上|上线后|项目)?的?(?:准确率|召回率|命中率|吞吐量|并发数|付费(?:用户)?数|QPS|响应(?:时间|耗时)).{0,15}(?:多少|多高|多大|几成|翻了几倍|提高了几)/iu;
-const isProjectFollowup = value => projectFollowup.test(value)||ownImplementation.test(value)||measuredResult.test(value);
+const pastImplementation = /(?:你|您)(?:亲自|自己|当时)?(?:部署|搭建|接入|上线|实现|维护)过的|你们(?:当时|最终|上线时)(?:实际)?(?:用|选|接入|部署)(?:的|了)|你们的[^，。？！?,]{1,32}(?:怎么|如何)(?:接入?|部署|搭建|实现|部署上线)的/u;
+const observedLatency=/(?:(?:你们|您|你|本人)(?:的|项目的)|(?=[^？?。]*(?:实测|最终|实际|当时|上线后|[降压做达]到了))(?:你们?|您|本人|实测|线上实际)[^？?。]{0,26})\s*(?:P(?:50|90|95|99)|首字延迟|尾延迟|响应时延)[^？?。]{0,18}(?:多少|几(?:毫秒|秒)|降到哪)/iu;
+const deploymentMeasurement = /^(?:那么?[，,\s]*)?(?:你们|简历[上里中]|项目(?:里|中|的)?(?=当时|实际|实测|上线后|峰值|显存|并发)|线上|实测|上线后)(?=[^？?。]{0,40}(?:显存|并发|准确率|召回率|命中率|吞吐量|QPS))[^？?。]{0,60}(?:多少|多高|多大|几个|几路|几\s*(?:g|张))/iu;
+const aiCodeShare = /(?:你|您)们?(?:平时|当时|实际)?(?:使用|用|让)\s*AI\s*(?:辅助)?(?:编写|写|生成)(?:了|过)多少代码|^(?:(?:你|您)们?(?:项目中|平时)?(?:使用|用|的)?)?\s*AI\s*(?:生成|写)(?:的)?代码(?:的)?(?:比例|占比)(?:是|有)?多少[？?。\s]*$/iu;
+const isProjectFollowup = value => projectFollowup.test(value)||ownImplementation.test(value)||measuredResult.test(value)||aiCodeShare.test(value)||
+  pastImplementation.test(value)||((deploymentMeasurement.test(value)||observedLatency.test(value))&&!/如果|假设|估算|估计需要|一般需要|如何计算|怎么计算|怎么算/u.test(value));
 const ordinalPattern = /第\s*([0-9一二两三四五六七八九十百]+)\s*(?:个|项|段)?\s*项目|项目\s*([0-9一二两三四五六七八九十百]+)(?=\s*[：:、.．)）])/gu;
 function ordinalNumber(part) {
   if (/^\d+$/.test(part)) return Number(part);
@@ -139,6 +158,14 @@ function correctedQuestion(question){
   if(reset.length>1 && reset.at(-1).trim())return reset.at(-1).trim();
   const correction=/(?:不是|别(?:讲|说|谈)|不(?:问|讲|说|谈)).+?(?:[，,。\s]*(?:而是|[，,]\s*(?:是|讲|问|说|谈)))(.+)$/u.exec(question);
   return correction?correction[1].trim():question;
+}
+// Explicitly dismissing a subject ends its scope, including any project named in
+// the discarded clause. A comparison or a negated technical condition is kept.
+function newTopicQuestion(text,projectNames) {
+  const change=/^(?:(?:好[的了]?|那|现在)[，,\s]*)?(?:(?:先|暂时)?(?:不(?:再)?|别)(?:聊|谈|讨论|讲|说)([^，,。；;！？!?]{1,72})|(?:我们)?(?:换(?:一)?个话题|换道题|换一题)|([^，,。；;！？!?]{1,40})先(?:放一放|放一边))[，,。；;！？!?]\s*(.+)$/su.exec(text.trim());
+  if(!change)return;
+  const dropped=change[1]||change[2];
+  if(!dropped||/项目|个人经历|这个话题|上一题|刚才的/u.test(dropped)||projectNames.some(name=>dropped.includes(name)))return change[3];
 }
 function projectScope(question, previous, configured, names, titles, confirmed, cards=[], resolveOrdinal) {
   const known=[...new Set([...names,...titles])];
@@ -196,7 +223,7 @@ function projectScope(question, previous, configured, names, titles, confirmed, 
     const prefix=q.split(/(?:在)?[你您]/u,1)[0].replace(/^(?:(?:那(?:么)?|好|嗯|请问|能否|能不能|可以|能|请|说说|讲讲|谈谈|分享|介绍|一下|具体|所以|在|对于|关于|[，,。：:\s]))+/u,'');
     return prefix.length>=2 && !/^(?:这个|那个|上个|上述|该|刚才|这里|其中|项目|在|中|里|的|到底|实际上|当时|主要|具体|最后|这块|工作|模块|部分|[，,。\s])+$/u.test(prefix);
   };
-  if(unrecognizedSubject(question))return ambiguous(names);
+  if(unrecognizedSubject(question))return names.length?ambiguous(names):scope();
   if(isProjectFollowup(question)||contextualFollowup.test(question)){
     for(const previousQuestion of previous.slice().reverse()){
       const q=projectUtterance(previousQuestion,false);
@@ -207,7 +234,10 @@ function projectScope(question, previous, configured, names, titles, confirmed, 
       if(matches.length===1)return scope(matches[0]);
       if(anotherProject.test(q)&&names.length)return ambiguous(names);
       if(unknownProject(q)||unrecognizedSubject(q))return ambiguous(names);
-      if(!isProjectFollowup(q)&&!contextualFollowup.test(q))break;
+      if(!isProjectFollowup(q)&&!contextualFollowup.test(q)){
+        if(configured)return scope(configured);
+        return names.length?ambiguous(names):scope();
+      }
     }
     if(contextualFollowup.test(question)&&!isProjectFollowup(question))return scope(configured);
     if(!configured && names.length>1)return ambiguous(names);
@@ -360,11 +390,11 @@ function openStore(dbPath) {
     cachedProfile = cachedRevision = undefined;
     cachedCharacters = 0;
   }
-  function cachedTerms(item) {
-    const key = item.sourceId + ':' + item.sourceRevision + ':' + (item.location.start ?? 'qa');
+  function cachedTerms(item,wholeWords) {
+    const key = item.sourceId + ':' + item.sourceRevision + ':' + (item.location.start ?? 'qa') + (wholeWords?':words':'');
     const cached = lexicalCache.get(key);
     if (cached) return cached;
-    const tokens = terms(item.searchable);
+    const tokens = wholeWords?subjectWords(item.searchable):terms(item.searchable);
     if (lexicalCache.size < 2048 && cachedCharacters + item.searchable.length <= 400000) {
       lexicalCache.set(key, tokens);
       cachedCharacters += item.searchable.length;
@@ -406,7 +436,9 @@ function openStore(dbPath) {
   }
   function publicDoc(row) { return { id: row.id, profileId: row.profile_id, title: row.title, text: row.text, format: row.format, sourceName: row.source_name, hash: row.hash, revision: row.revision }; }
   function remove(table, profileId, recordId) { profile(profileId); existing(table, profileId, recordId); return transaction(() => { db.prepare(`DELETE FROM ${table} WHERE id=? AND profile_id=?`).run(recordId, profileId); if (table !== 'history') bump(profileId); return true; }); }
+  const reviews = require('./review.cjs').openReviews(db);
   const api = {
+    reviews,
     listProfiles: () => db.prepare('SELECT id,name,revision AS knowledgeRevision FROM profiles ORDER BY rowid').all(),
     saveProfile(value) {
       object(value); const name = text(value.name, '人物名称', 100).trim();
@@ -416,6 +448,7 @@ function openStore(dbPath) {
     },
     deleteProfile(profileId) {
       profile(profileId);
+      reviews.checkRemoval(profileId);
       db.prepare('DELETE FROM profiles WHERE id=?').run(profileId);
       if (cachedProfile === profileId) clearLexicalCache();
       return true;
@@ -493,9 +526,9 @@ function openStore(dbPath) {
     search(profileId, question, options = {}) {
       const p = profile(profileId); text(question, '问题', LIMITS.questionChars); object(options);
       const key = options.spoken === true ? normalizeSpoken : normalize;
-      const selected = conditions(options.conditions), normalized = key(question), queryTerms = terms(question), limit = options.limit ?? 5;
+      const selected = conditions(options.conditions), limit = options.limit ?? 5;
       if (!Number.isInteger(limit) || limit < 1 || limit > 20) throw new Error('检索条数须为1至20');
-      const previous=options.previousQuestions??[];
+      let previous=options.previousQuestions??[];
       if(!Array.isArray(previous)||previous.length>3||previous.some(q=>typeof q!=='string'||q.length>LIMITS.questionChars))throw new Error('追问上下文最多支持三个有效问题');
       if (cachedProfile !== p.id || cachedRevision !== p.revision) {
         clearLexicalCache();
@@ -517,11 +550,24 @@ function openStore(dbPath) {
       }
       // A document can be explicitly named without its title becoming a project choice.
       const names=[...new Set([...cards.map(c=>c.name),...enabled.map(q=>q.conditions.project).filter(Boolean),...titles.filter(t=>/(?:项目|系统|平台|助手|引擎|中台|工作台)$/u.test(t)&&!/(?:题库|面试题|教程|笔记|练习|知识点)/u.test(t))])];
+      const projectNames=[...names,...cards.flatMap(card=>card.aliases),...(selected.project?[selected.project]:[])];
+      const topicQuestion=newTopicQuestion(question,projectNames);
+      if(topicQuestion){
+        question=topicQuestion;
+        previous=[];
+        delete selected.project;
+      } else {
+        for(let i=previous.length-1;i>=0;i--){
+          const newSubject=newTopicQuestion(previous[i],projectNames);
+          if(newSubject){previous=[newSubject,...previous.slice(i+1)];break;}
+        }
+      }
+      const normalized=key(question),queryTerms=terms(question);
       const request=correctedQuestion(question).replace(/\s+/g,'');
       const advice=isPersonalAdvice(request);
       const plainIntro=isPlainIntroduction(request);
       const intro=!advice&&!skipIntroduction.test(request)&&(plainIntro||backgroundQuestion.test(request));
-      const personalTerms=/[你您]|本人|期望|何时|多久|职业规划|何时到岗|离职原因/u.test(request);
+      const personalTerms=/[你您]|本人|期望|何时|多久|职业规划|何时到岗|离职原因|上(?:一)?[家份]|前雇主|前东家|原单位|(?:以前|之前)(?:的?公司|工作)|^(?:能否|能不能|是否愿意|是否接受).{0,6}出差/u.test(request);
       const employmentQuestion=!advice&&!intro&&personalTerms&&!isProjectFollowup(request);
       const topics=employmentQuestion?experienceTopics.filter(topic=>topic.ask.test(request)):[];
       const isExperience=topics.length>0 || (employmentQuestion && /离职|跳槽|薪酬|薪资|薪水|到岗|工作年限|学历/u.test(request));
@@ -545,7 +591,7 @@ function openStore(dbPath) {
       const scope=intro||isExperience||advice?{}:projectScope(normalize(question),previous.map(normalize),selected.project,names,titles,options.confirmedProject,cards,resolveOrdinal);
       const isPersonalProject=scope.needsProjectClarification || names.includes(scope.resolvedProject) || resumeItem || isProjectFollowup(request);
       const personalIntent=intro?'introduction':isExperience?'experience':!advice&&isPersonalProject?'project':undefined;
-      const base={knowledgeRevision:p.revision,needsProjectClarification:false,...scope,...(personalIntent?{personalIntent}:{}),...(plainIntro?{plainIntroduction:true}:{})};
+      const base={knowledgeRevision:p.revision,needsProjectClarification:false,...scope,...(topicQuestion?{topicChanged:true,topicQuestion}:{}),...(personalIntent?{personalIntent}:{}),...(plainIntro?{plainIntroduction:true}:{})};
       if(scope.needsProjectClarification)return {...base,decision:'none',items:[],reasons:['未能确定唯一项目，请先明确项目']};
       const project=scope.resolvedProject;
       const includeProjectContext=!!project&&(scope.projectExplicit||isProjectFollowup(request)||contextualFollowup.test(question));
@@ -594,7 +640,7 @@ function openStore(dbPath) {
             for(const sentence of sentences){
               const claim=sentence[0].trim().replace(/^[#*\-\s]+/u,'').replace(/^(?:本人|我)(?:的)?/u,'');
               const match=topic.fact.exec(claim);
-              if(!match || match.index!==0 || /待(?:填|定|确认|补)|未(?:填|定|记录|提供)|[?？]|怎么|如何|例如|示例|[：:]\s*$/u.test(claim))continue;
+              if(!match || match.index!==0 || /待(?:填|定|确认|核实|补)|未(?:填|定|记录|提供|核实)|[?？]|怎么|如何|例如|示例|[：:]\s*$/u.test(claim))continue;
               if(doc.text[sentence.index+sentence[0].length]==='？')continue;
               line=sentence;
               break;
@@ -611,8 +657,10 @@ function openStore(dbPath) {
       if(projectCards.length>1)return personalResult([],'存在同名项目卡，请核对当前人物的项目资料');
       if(personalIntent==='project'&&!project)return personalResult([],'当前人物没有可确定的项目资料');
       // ponytail: bounded local lexical scan (5 million characters/profile); add indexed retrieval only after measured need.
-      const metricDefinition=!personalIntent&&!project&&/(?:准确率|召回率|命中率|吞吐量|并发数|QPS)/iu.test(request)&&/(?:是什么|什么是|指什么|怎么算|如何计算|怎么计算|有何区别|有什么区别|的定义)/u.test(request);
-      const generalQuestion=advice||metricDefinition;
+      // Without a personal request or project scope, search the owner's study
+      // notes and general QAs, not biographical documents or scoped project facts.
+      const generalQuestion=advice||(!personalIntent&&!project);
+      const generalWords=generalQuestion?subjectWords(question):null;
       const candidates = qa.filter(row=>!generalQuestion||!row.conditions.project).map(row => ({ ...itemQA(row), searchable: `${row.question}\n${row.aliases.join('\n')}\n${row.answer}` }));
       const privateDocs=generalQuestion?new Set(documents.filter(d=>d.type||names.includes(d.title)).map(d=>d.id)):null;
       for (const row of db.prepare('SELECT d.id,d.revision,d.title,d.source_name,c.start,c.end,c.text FROM documents d JOIN chunks c ON c.document_id=d.id WHERE d.profile_id=? AND (? IS NULL OR d.title=? OR d.id=?)').all(profileId,project??null,project??null,projectCards[0]?.id??null)) {
@@ -620,16 +668,18 @@ function openStore(dbPath) {
         candidates.push({ sourceId: row.id, sourceRevision: row.revision, kind: 'document', title: row.title, location: { sourceName: row.source_name, start: row.start, end: row.end, unit: 'UTF-16' }, text: row.text, searchable: `${row.title}\n${row.text}` });
       }
       const items = candidates.map(item => {
-        const tokens = cachedTerms(item);
+        const wholeWords=generalQuestion && item.kind==='qa';
+        const requested=wholeWords?generalWords:queryTerms;
+        const tokens = cachedTerms(item,wholeWords);
         let overlap = 0;
-        for (const term of queryTerms) if (tokens.has(term)) overlap++;
-        const score = queryTerms.size ? overlap / queryTerms.size : 0;
+        for (const term of requested) if (tokens.has(term)) overlap++;
+        const score = requested.size ? overlap / requested.size : 0;
         const { searchable, ...result } = item;
         return { ...result, scoreKind: score ? 'lexical_overlap_not_confidence' : 'project_context_only', score };
       }).filter(item => item.score > 0 || includeProjectContext).sort((a, b) => b.score - a.score).slice(0, limit);
       return { ...base, decision: items.length ? 'retrieve' : 'none', items, reasons: [direct.length > 1 ? '存在多个精确命中，需人工消歧，不自动直出' : '未找到题目与适用条件唯一一致的问答；相似度仅用于候选检索'] };
     },
-    saveHistory(value) {
+    saveHistory(value, askedAt = Date.now()) {
       object(value); profile(value.profileId); capacity('history', value.profileId, true);
       const data = { question: text(value.question, '历史问题', LIMITS.questionChars), answer: text(value.answer, '历史答案', LIMITS.answerChars, true) };
       if (value.answerRoute !== undefined) data.answerRoute = text(value.answerRoute,'回答来源',40);
@@ -663,7 +713,7 @@ function openStore(dbPath) {
           return result;
         });
       }
-      const recordId = randomUUID(), createdAt = new Date().toISOString();
+      const recordId = randomUUID(), createdAt = new Date(askedAt).toISOString();
       db.prepare('INSERT INTO history VALUES(?,?,?,?)').run(recordId, value.profileId, createdAt, JSON.stringify(data));
       return { id: recordId, profileId: value.profileId, createdAt, ...data };
     },
@@ -676,9 +726,9 @@ function openStore(dbPath) {
         AND json_type(data,'$.firstSentenceMs') IS NULL`).run(validateFirstSentenceMs(ms), id(profileId), id(requestId));
       return updated.changes === 1;
     },
-    listHistory(profileId) { profile(profileId); return db.prepare('SELECT * FROM history WHERE profile_id=? ORDER BY rowid DESC').all(profileId).map(row => ({ id: row.id, profileId: row.profile_id, createdAt: row.created_at, ...JSON.parse(row.data) })); },
+    listHistory(profileId) { profile(profileId); return db.prepare('SELECT * FROM history WHERE profile_id=? ORDER BY created_at DESC, rowid DESC').all(profileId).map(row => ({ id: row.id, profileId: row.profile_id, createdAt: row.created_at, ...JSON.parse(row.data) })); },
     deleteHistory: (profileId, recordId) => remove('history', profileId, recordId),
-    close() { clearLexicalCache(); db.close(); }
+    close() { try { reviews.interrupt(); } finally { clearLexicalCache(); db.close(); } }
   };
   return api;
 }

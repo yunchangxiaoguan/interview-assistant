@@ -5,7 +5,28 @@ const MAX_FRAME_BYTES = MAX_FRAME_SAMPLES * 2;
 const UPLOAD_GRACE_MS = 200; // At most two more typical frames while the socket drains.
 const WIRE_ALLOWANCE_PER_FRAME = 16; // Client WebSocket framing, including masking.
 
-// Official protocol read 2026-11-17:
+const PARAFORMER_MODEL = 'paraformer-realtime-v2';
+const DEFAULT_ASR_MODEL = 'fun-asr-realtime-2026-02-28';
+const FUN_ASR_MODEL = 'fun-asr-realtime';
+const formats = Object.freeze(['pcm', 'opus']);
+const ASR_MODELS = Object.freeze([
+  Object.freeze({ id: DEFAULT_ASR_MODEL, label: 'Fun-ASR 实时（推荐 · 2026-02-28）', preferredFormat:'pcm', formats }),
+  Object.freeze({ id: 'qwen-audio-3.1-asr-flash-streaming', label: '千问 Audio 3.1 实时（技术词优先）', formats:Object.freeze(['pcm']) }),
+  Object.freeze({ id: PARAFORMER_MODEL, label: 'Paraformer 实时 v2', formats }),
+  Object.freeze({ id: FUN_ASR_MODEL, label: 'Fun-ASR 实时（中英文）', formats })
+]);
+
+function getASRModel(value) {
+  const model = ASR_MODELS.find(entry => entry.id === value);
+  if (!model) throw new Error('不支持的实时语音识别模型');
+  return model;
+}
+function validateASRModel(value) { return getASRModel(value).id; }
+
+// Official WebSocket protocols:
+// https://help.aliyun.com/zh/model-studio/fun-asr-realtime-websocket-api
+// https://help.aliyun.com/zh/model-studio/fun-asr-client-events
+// https://help.aliyun.com/zh/model-studio/fun-asr-server-events
 // https://help.aliyun.com/zh/model-studio/websocket-for-paraformer-real-time-service
 // https://help.aliyun.com/zh/model-studio/paraformer-client-events
 // https://help.aliyun.com/zh/model-studio/paraformer-server-events
@@ -22,15 +43,16 @@ function resolveASRURL(baseURL) {
 }
 
 function createASR({ apiKey = process.env.DASHSCOPE_API_KEY,
-  url = process.env.DASHSCOPE_BASE_URL, model = 'paraformer-realtime-v2',
+  url = process.env.DASHSCOPE_BASE_URL, model = DEFAULT_ASR_MODEL,
   format = 'pcm',
-  vocabularyId = process.env.DASHSCOPE_ASR_VOCABULARY_ID || '',
-  onTranscript = () => {}, onStatus = () => {}, WebSocketImpl,
+  // Legacy environment vocabularies were created for Paraformer. An explicit
+  // vocabularyId must be provisioned for the selected model and workspace.
+  vocabularyId = model === PARAFORMER_MODEL ? process.env.DASHSCOPE_ASR_VOCABULARY_ID || '' : '',
+  onTranscript = () => {}, onStatus = () => {}, WebSocketImpl, agent,
   connectTimeoutMs = 10000, maxBufferAgeMs = 1000, maxBufferedBytes = 32000,
   idleTimeoutMs = 30000 } = {}) {
   if (typeof apiKey !== 'string' || !apiKey.trim()) throw new Error('未配置百炼API密钥');
-  if (model !== 'paraformer-realtime-v2') throw new Error('此适配器当前仅验证Paraformer实时v2协议');
-  if (!['pcm','opus'].includes(format)) throw new Error('语音传输格式无效');
+  if (!getASRModel(model).formats.includes(format)) throw new Error('语音传输格式无效');
   if (typeof vocabularyId !== 'string' || (vocabularyId.trim() && !/^[a-z0-9_-]{1,256}$/i.test(vocabularyId.trim()))) {
     throw new Error('百炼语音热词列表 ID 格式无效');
   }
@@ -130,19 +152,22 @@ function createASR({ apiKey = process.env.DASHSCOPE_API_KEY,
     const begin = sentence.begin_time;
     if (!Number.isFinite(begin) || begin < 0 || sentence.text.length > 32768) return;
     const final = sentence.sentence_end === true;
-    const previous = task.segments.get(begin);
+    // Fun-ASR can refine begin_time while retaining the same sentence_id.
+    const id = sentence.sentence_id;
+    const key = model !== PARAFORMER_MODEL && Number.isSafeInteger(id) && id > 0 ? `s${id}` : begin;
+    const previous = task.segments.get(key);
     // Older known fragments can still finish or be revised after a following fragment.
     if (begin < task.latestFinalBegin && !(final && previous)) return;
     if (previous?.final && !final) return;
     if (previous?.text === sentence.text && previous.final === final) return;
     const revision = (previous?.revision || 0) + 1;
-    task.segments.set(begin, { text: sentence.text, final, revision });
+    task.segments.set(key, { text: sentence.text, final, revision });
     if (final) task.latestFinalBegin = Math.max(task.latestFinalBegin, begin);
     if (task.segments.size > 128) task.segments.delete(task.segments.keys().next().value);
     const wordEnd = sentence.words?.at(-1)?.end_time;
     const end = Number.isFinite(sentence.end_time) ? sentence.end_time : Number.isFinite(wordEnd) ? wordEnd : null;
     onTranscript({ sessionId: task.sessionId, generation: task.generation, source: task.source,
-      segmentId: `${task.taskId}:${begin}`, revision, text: sentence.text, isFinal: final,
+      segmentId: `${task.taskId}:${key}`, revision, text: sentence.text, isFinal: final,
       providerStartMs: begin, providerEndMs: end,
       audioStartMs: task.audioOrigin === null ? null : task.audioOrigin + begin,
       audioEndMs: task.audioOrigin === null || end === null ? null : task.audioOrigin + end,
@@ -166,7 +191,7 @@ function createASR({ apiKey = process.env.DASHSCOPE_API_KEY,
     signal?.addEventListener('abort', task.abortListener, { once: true });
     status(task, 'connecting', 'ASR_CONNECTING', '正在连接百炼语音识别');
     try {
-      task.ws = new WS(endpoint, { headers: { Authorization: `Bearer ${apiKey.trim()}` },
+      task.ws = new WS(endpoint, { agent, headers: { Authorization: `Bearer ${apiKey.trim()}` },
         // PCM is already capped at 32 KB/s. Avoid queuing audio behind optional WebSocket compression.
         handshakeTimeout: connectTimeoutMs, followRedirects: false, perMessageDeflate: false, maxPayload: 1024 * 1024 });
     } catch { fail(task, 'ASR_CONNECT_FAILED', '无法创建识别连接'); return ready; }
@@ -174,24 +199,29 @@ function createASR({ apiKey = process.env.DASHSCOPE_API_KEY,
       if (active !== task || !task.accepting) { terminate(task); return; }
       sendJSON(task, { header: { action: 'run-task', task_id: task.taskId, streaming: 'duplex' }, payload: {
         task_group: 'audio', task: 'asr', function: 'recognition', model,
-        // Existing vocabulary created for this model and Beijing workspace. Opt in by ID only.
         // https://help.aliyun.com/zh/model-studio/vocabulary-http-api
-        parameters: { format, sample_rate: 16000, heartbeat: true,
-          semantic_punctuation_enabled: false, max_sentence_silence: 800, ...(hotwords && { vocabulary_id: hotwords }) }, input: {}
+        parameters: { format, sample_rate: 16000, heartbeat: true, max_sentence_silence: 800,
+          ...(model === PARAFORMER_MODEL && { semantic_punctuation_enabled: false }),
+          ...(hotwords && { vocabulary_id: hotwords }) }, input: {}
       } });
     });
     task.ws.on('message', (raw, isBinary) => {
       if (isBinary) return;
       let event;
       try { event = JSON.parse(raw.toString()); } catch { fail(task, 'ASR_BAD_EVENT', '识别服务返回无效事件'); return; }
-      if (event.header?.task_id !== task.taskId) return;
+      if (event?.header?.task_id !== task.taskId) return;
       const type = event.header.event;
       if (type === 'task-finished' && task.finishing) { task.finishClose?.(); return; }
+      if (task.finishing && task.saveFinals && type === 'result-generated' && event.payload?.output?.sentence?.sentence_end === true) {
+        transcript(task,event);
+        return;
+      }
       if (active !== task || !task.accepting) return;
       if (type === 'task-failed') {
-        // Do not display the remote message, which can echo request content.
-        const code = /^[A-Z0-9_]{1,64}$/.test(event.header.error_code || '') ? event.header.error_code : 'ASR_TASK_FAILED';
-        fail(task, code, '识别任务失败，请检查模型开通、余额、地域与网络' +
+        // Only report known codes. Both remote fields may echo request content.
+        const code = event.header.error_code;
+        const message = SERVICE_ERRORS.get(code);
+        fail(task, message ? code : 'ASR_TASK_FAILED', (message || '识别任务失败，请检查模型开通、余额、地域与网络') +
           (hotwords ? '，并核对热词列表是否属于当前业务空间和识别模型' : ''));
       } else if (type === 'task-started' && !task.ready) {
         clearTimeout(task.startTimer);
@@ -219,9 +249,17 @@ function createASR({ apiKey = process.env.DASHSCOPE_API_KEY,
       } else if (type === 'result-generated' && task.ready) transcript(task, event);
       else if (type === 'task-finished') fail(task, 'ASR_UNEXPECTED_END', '识别任务已结束，请重新开始');
     });
+    task.ws.on('unexpected-response', (_request, response) => {
+      const code = response.statusCode;
+      if (code === 401 || code === 403) {
+        fail(task, `ASR_HTTP_${code}`, code === 401 ? '识别鉴权失败，请核对北京业务空间和 API 密钥' : '识别服务拒绝访问，请核对业务空间和模型权限');
+      } else {
+        fail(task, 'ASR_CONNECTION_ERROR', '识别连接未建立，请检查北京业务空间地址及服务状态');
+      }
+    });
     task.ws.on('error', () => fail(task, 'ASR_CONNECTION_ERROR', '识别连接失败，请检查凭据、地域、网络及服务权限'));
     task.ws.on('close', () => {
-      task.finishClose?.();
+      task.finishClose?.(false);
       fail(task, 'ASR_DISCONNECTED', '识别连接已断开，请重新开始');
     });
     return ready;
@@ -264,27 +302,42 @@ function createASR({ apiKey = process.env.DASHSCOPE_API_KEY,
     task.queue.push({ bytes: Buffer.from(bytes), pcmBytes, at: performance.now() }); task.queueBytes += pcmBytes;
     return true;
   }
-  function stop() {
+  function stop({saveFinals = false} = {}) {
     const task = active;
     if (!task) return Promise.resolve();
     active = null; task.accepting = false; task.queue.length = 0; task.queueBytes = 0;
     clearTimers(task);
     task.reject(Object.assign(new Error('识别已取消'), { code: 'ASR_CANCELLED' }));
-    status(task, 'stopped', 'ASR_STOPPED', '识别已停止，迟到结果将被丢弃');
+    status(task, 'stopped', 'ASR_STOPPED', saveFinals ? '正在保存最后一段转写' : '识别已停止');
     if (!task.ready || task.ws?.readyState !== 1) { terminate(task); return Promise.resolve(); }
-    task.finishing = true;
+    task.finishing = true; task.saveFinals = saveFinals;
     return new Promise(resolve => {
-      const timer = setTimeout(() => task.finishClose(), 1500);
-      task.finishClose = () => {
+      const timer = setTimeout(() => task.finishClose(false), saveFinals ? 3500 : 1500);
+      task.finishClose = (finalized = true) => {
         if (!task.finishing) return;
         task.finishing = false; clearTimeout(timer);
-        terminate(task); resolve();
+        terminate(task); resolve(finalized);
       };
       try { task.ws.send(JSON.stringify({ header: { action: 'finish-task', task_id: task.taskId, streaming: 'duplex' }, payload: { input: {} } })); }
-      catch { task.finishClose(); }
+      catch { task.finishClose(false); }
     });
   }
   return { start, sendFrame, stop };
 }
 
-module.exports = { createASR, resolveASRURL };
+// https://help.aliyun.com/zh/model-studio/error-code/
+const SERVICE_ERRORS = new Map([
+  ['CLIENT_ERROR', '识别请求失败，请检查音频发送状态及连接'],
+  ['MODEL_ACCESS_DENIED', '请检查当前业务空间的模型访问权限'],
+  ['AccessDenied', '请检查当前业务空间的模型访问权限'],
+  ['InvalidApiKey', '请检查北京业务空间和 API 密钥'],
+  ['ModelNotFound', '请检查当前业务空间是否提供所选识别模型'],
+  ['InvalidParameter', '请检查识别模型和音频参数'],
+  ['Arrearage', '请检查百炼账户余额'],
+  ['Throttling.RateQuota', '识别请求已限流，请稍后重试'],
+  ['Throttling.AllocationQuota', '请检查百炼服务额度'],
+  ['InternalError', '百炼服务处理失败，请稍后重试'],
+  ['ServiceUnavailable', '百炼服务暂不可用，请稍后重试']
+]);
+
+module.exports = { DEFAULT_ASR_MODEL, ASR_MODELS, validateASRModel, createASR, resolveASRURL };
