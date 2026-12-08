@@ -1,4 +1,4 @@
-const { app, ipcMain, globalShortcut, desktopCapturer, safeStorage, dialog, Tray, Menu, nativeImage, net } = require('electron');
+const { app, ipcMain, globalShortcut, desktopCapturer, safeStorage, dialog, Tray, Menu, nativeImage, net, shell } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
@@ -155,6 +155,11 @@ async function boot() {
   installCapturePermissions(win.webContents.session,desktopCapturer,pathToFileURL(html).href);
   capture=installScreenshotHandlers({ipcMain,globalShortcut,getWindow:()=>win,preload});
   handle('app:info',()=>({version:app.getVersion(),platform:process.platform,trayAvailable:trayAvailable(),dataPath,protected:win.isContentProtected(),shortcutRegistered:capture.shortcutRegistered,asrConfigured:settings.get().asrKeyConfigured}));
+  handle('audio:open-volume-mixer',async ()=>{
+    if(process.platform!=='win32')throw Error('音量混合器仅适用于 Windows。');
+    const error=await shell.openPath(path.join(process.env.SystemRoot,'System32','SndVol.exe'));
+    if(error)throw Error('请在 Windows 声音设置中打开音量混合器，调高会议软件的音量。');
+  });
   if(windowOpacity){
     handle('window:get-opacity',()=>({percent:windowOpacity.percent,levels:windowOpacity.levels}));
     handle('window:set-opacity',percent=>windowOpacity.set(win,percent));

@@ -6,7 +6,7 @@ const channels = new Set(['window:to-tray','window:get-opacity','window:set-opac
   'review:begin','review:finish','review:list','review:detail','review:clip','review:export','review:export-qa','review:delete',
   'history:list', 'history:delete', 'settings:get', 'settings:save',
   'answer:start', 'answer:trial', 'answer:cancel', 'answer:first-sentence', 'capture:start', 'capture:displays', 'backup:export', 'backup:import',
-  'asr:start', 'asr:stop','asr:finish']);
+  'asr:start', 'asr:stop','asr:finish','audio:open-volume-mixer']);
 const events = new Set(['answer:event', 'capture:result', 'capture:cancelled', 'capture:error', 'asr:transcript', 'asr:drained','asr:status','review:error']);
 contextBridge.exposeInMainWorld('assistant', {
   invoke(channel, value) {

@@ -10,7 +10,7 @@ const DEFAULT_ASR_MODEL = 'fun-asr-realtime-2026-02-28';
 const FUN_ASR_MODEL = 'fun-asr-realtime';
 const formats = Object.freeze(['pcm', 'opus']);
 const ASR_MODELS = Object.freeze([
-  Object.freeze({ id: DEFAULT_ASR_MODEL, label: 'Fun-ASR 实时（推荐 · 2026-02-28）', preferredFormat:'pcm', formats }),
+  Object.freeze({ id: DEFAULT_ASR_MODEL, label: 'Fun-ASR 实时（推荐 · 支持多地口音 · 2026-02-28）', preferredFormat:'pcm', formats }),
   Object.freeze({ id: 'qwen-audio-3.1-asr-flash-streaming', label: '千问 Audio 3.1 实时（技术词优先）', formats:Object.freeze(['pcm']) }),
   Object.freeze({ id: PARAFORMER_MODEL, label: 'Paraformer 实时 v2', formats }),
   Object.freeze({ id: FUN_ASR_MODEL, label: 'Fun-ASR 实时（中英文）', formats })

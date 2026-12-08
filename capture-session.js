@@ -1,4 +1,22 @@
-// Audio-only prototype. No recognition, network upload, or persistent recording.
+// Called on the ASR branch, while the recorder keeps the original frame.
+export function enhanceQuietSystemFrame(frame) {
+  if (frame.source !== 'system' || frame.format !== 'pcm_s16le') return frame;
+  const samples = new Int16Array(frame.data);
+  if (!samples.length) return frame;
+  let energy = 0, peak = 0;
+  for (const sample of samples) {
+    energy += sample * sample;
+    peak = Math.max(peak, Math.abs(sample));
+  }
+  const rms = Math.sqrt(energy / samples.length) / 32768;
+  if (rms <= 0.004 || rms >= 0.04) return frame;
+  // Ease in above the noise floor. Cap at 3x, 4% RMS and 90% peak.
+  const gain = Math.min(3, 1 + (rms - 0.004) / 0.004, 0.04 / rms, 0.9 * 32768 / peak);
+  if (gain <= 1) return frame;
+  const boosted = samples.map(sample => Math.round(sample * gain));
+  return { ...frame, data: boosted.buffer };
+}
+
 export class PCM16Encoder {
   constructor(inputRate, emit, frameSamples = 1600) {
     if (!Number.isFinite(inputRate) || inputRate < 16000) throw new Error('Unsupported input sample rate');

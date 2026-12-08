@@ -7,7 +7,32 @@ const { installCapturePermissions } = require('./capture-main.cjs');
 
 (async () => {
   const source = fs.readFileSync(path.join(__dirname, 'capture-session.js'), 'utf8');
-  const { PCM16Encoder, CAPTURE_WORKLET, CaptureSession } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
+  const { PCM16Encoder, CAPTURE_WORKLET, CaptureSession, enhanceQuietSystemFrame } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
+  const makeFrame = (amplitude, count = 1600) => ({
+    source: 'system', format: 'pcm_s16le', sequence: 7, captureStartMs: 710, validSamples: count,
+    data: Int16Array.from({ length: count }, (_, i) => i % 2 ? amplitude : -amplitude).buffer
+  });
+  for (const amplitude of [0, 80, 1600, 23000, 32767]) {
+    const frame = makeFrame(amplitude);
+    assert.equal(enhanceQuietSystemFrame(frame), frame, 'silence, noise floor and normal/loud audio pass through');
+  }
+  const weak = makeFrame(420, 319);
+  const original = weak.data.slice(0);
+  const boosted = enhanceQuietSystemFrame(weak);
+  assert.deepEqual(weak.data, original, 'recording retains every original sample');
+  assert.deepEqual({ ...boosted, data: weak.data }, weak, 'timing, sequence and partial length preserved');
+  assert.deepEqual([...new Int16Array(boosted.data)], [...new Int16Array(original)].map(v => v * 3));
+  const nearFloor = new Int16Array(enhanceQuietSystemFrame(makeFrame(150)).data);
+  assert.ok(nearFloor[1] > 150 && nearFloor[1] < 180, 'gain fades in just above the floor');
+  const mic = { ...weak, source: 'mic' };
+  assert.equal(enhanceQuietSystemFrame(mic), mic);
+  for (const transient of [-32768, 30000, -20000, 20000]) {
+    const frame = makeFrame(420);
+    new Int16Array(frame.data)[0] = transient;
+    const output = new Int16Array(enhanceQuietSystemFrame(frame).data);
+    if (Math.abs(transient) >= 0.9 * 32768) assert.equal(output[0], transient);
+    else assert.equal(output[0], Math.sign(transient) * 29491, 'peak has headroom even with low frame RMS');
+  }
   for (const rate of [16000, 44100, 48000]) {
     const frames = [];
     const encoder = new PCM16Encoder(rate, frame => frames.push(frame));
