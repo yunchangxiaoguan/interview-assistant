@@ -8,7 +8,7 @@ function dependencyLocation(app,from,name){let current=from;while(inside(app,cur
 function allFiles(root,directory=root){return fs.readdirSync(directory).sort().flatMap(name=>{const file=path.join(directory,name),stat=fs.lstatSync(file);if(stat.isSymbolicLink())throw new Error('Symlinks are not allowed');return stat.isDirectory()?allFiles(root,file):[slash(path.relative(root,file))];});}
 function verifyPortable(directory){
  const root=fs.realpathSync(directory),manifest=json(path.join(root,'portable-manifest.json'));
- assert.equal(manifest.schemaVersion,1);assert.equal(manifest.platform,'win32');assert.equal(manifest.arch,'x64');assert.equal(manifest.executable,'InterviewAssistant.exe');assert.equal(manifest.appPath,'resources/app');assert.equal(manifest.launcher,'Launch.cmd');
+ assert.equal(manifest.schemaVersion,1);assert.equal(manifest.platform,'win32');assert.equal(manifest.arch,'x64');assert.equal(manifest.productName,'HM');assert.equal(manifest.executable,'HM.exe');assert.equal(manifest.appPath,'resources/app');assert.equal(manifest.launcher,'Launch.cmd');
  const expected=new Set();
  for(const file of manifest.files){
   assert.ok(typeof file.path==='string'&&!file.path.includes('\\')&&!path.isAbsolute(file.path));const full=path.resolve(root,file.path);assert.ok(inside(root,full));assert.ok(!expected.has(file.path),'Duplicate manifest path');expected.add(file.path);
@@ -16,12 +16,14 @@ function verifyPortable(directory){
  }
  const actual=allFiles(root).filter(file=>file!=='portable-manifest.json');assert.deepEqual(actual.sort(),[...expected].sort(),'Missing or unexpected files');
  const app=path.join(root,'resources','app'),pkg=json(path.join(app,'package.json')),lock=json(path.join(app,'package-lock.json'));
+ assert.ok(expected.has(manifest.executable),'Executable missing from manifest');
+ assert.equal(pkg.productName,manifest.productName);assert.equal(pkg.name,'hm');assert.equal(lock.name,pkg.name);assert.equal(lock.packages[''].productName,pkg.productName);
  assert.equal(pkg.main,'main.cjs');assert.equal(pkg.version,manifest.appVersion);assert.ok(!pkg.devDependencies);assert.ok(!fs.existsSync(path.join(app,'node_modules','electron')));
  const allowedTop=new Set([...manifest.sourceFiles,'package.json','package-lock.json','node_modules']);
  for(const name of fs.readdirSync(app))assert.ok(allowedTop.has(name),'Unexpected app data/development file: '+name);
  for(const source of manifest.sourceFiles)assert.ok(expected.has('resources/app/'+source),'Source missing: '+source);
  assert.equal(fs.readFileSync(path.join(root,'version'),'utf8').trim().replace(/^v/,''),manifest.electronVersion);
- const launcher=fs.readFileSync(path.join(root,manifest.launcher),'utf8');assert.ok(launcher.includes('start "" "%~dp0InterviewAssistant.exe" %*'));assert.ok(launcher.includes('set ELECTRON_RUN_AS_NODE='));assert.ok(!/node_modules|npm|\.\.\\/.test(launcher));
+ const launcher=fs.readFileSync(path.join(root,manifest.launcher),'utf8');assert.ok(launcher.includes(`start "" "%~dp0${manifest.executable}" %*`));assert.ok(launcher.includes('set ELECTRON_RUN_AS_NODE='));assert.ok(!/node_modules|npm|\.\.\\/.test(launcher));
  const graph=new Map(manifest.dependencies.map(entry=>[entry.path,entry]));
  function checkEdges(from,edges){for(const edge of edges){const location=dependencyLocation(app,from,edge.name),actualPath=location?slash(path.relative(app,location)):null;assert.equal(actualPath,edge.resolved,'Dependency resolution differs: '+edge.name);if(!edge.optional)assert.ok(location,'Required dependency missing: '+edge.name);if(location)assert.ok(graph.has(actualPath),'Dependency absent from closure: '+edge.name);}}
  assert.deepEqual(Object.keys(pkg.dependencies||{}).sort(),manifest.rootDependencies.map(x=>x.name).sort());checkEdges(app,manifest.rootDependencies);
@@ -31,18 +33,21 @@ function verifyPortable(directory){
   const deps={...data.dependencies,...data.optionalDependencies,...data.peerDependencies};assert.deepEqual(Object.keys(deps).sort(),entry.dependencies.map(x=>x.name).sort());checkEdges(location,entry.dependencies);
  }
  assert.ok(expected.has('LICENSE')&&expected.has('LICENSES.chromium.html'),'Electron licenses missing');
- return {passed:true,files:expected.size,dependencies:graph.size,appVersion:manifest.appVersion,electronVersion:manifest.electronVersion};
+ return {passed:true,productName:manifest.productName,executable:manifest.executable,files:expected.size,dependencies:graph.size,appVersion:manifest.appVersion,electronVersion:manifest.electronVersion};
 }
 function assertRuntime({app}){
  const application=fs.realpathSync(app.getAppPath()),expected=fs.realpathSync(path.join(process.resourcesPath,'app'));
- assert.equal(application,expected,'Application escaped resources/app');assert.equal(fs.realpathSync(__dirname),expected);assert.equal(path.basename(process.execPath).toLowerCase(),process.platform==='darwin'?'interviewassistant':'interviewassistant.exe');assert.ok(app.isPackaged,'Self-test must launch packaged runtime without external app argument');
+ assert.equal(application,expected,'Application escaped resources/app');assert.equal(fs.realpathSync(__dirname),expected);assert.equal(path.basename(process.execPath).toLowerCase(),process.platform==='darwin'?'interviewassistant':'hm.exe');assert.ok(app.isPackaged,'Self-test must launch packaged runtime without external app argument');
  const resolved={};for(const name of ['mammoth','pdf-parse','ws']){resolved[name]=require.resolve(name);assert.ok(inside(expected,fs.realpathSync(resolved[name])),'Dependency resolved outside package: '+name);require(name);}
  for(const file of Object.keys(require.cache))if(path.isAbsolute(file))assert.ok(inside(expected,fs.realpathSync(file)),'Loaded module outside portable application: '+file);
  return {appPath:application,executable:process.execPath,resourcesPath:process.resourcesPath,resolved};
 }
-async function run({app,win,store,dataPath,tray,trayMenu}){
+async function run({app,win,store,dataPath,tray,trayMenu,settings}){
  const outputArg=process.argv.find(arg=>arg.startsWith('--self-test-output='));
  const output=outputArg?path.resolve(outputArg.slice('--self-test-output='.length)):path.join(dataPath,'portable-self-test.json');
+ // The Windows portable smoke test exercises offline answers, even on a configured build machine.
+ const originalSecrets=settings.secrets;
+ if(process.platform==='win32')settings.secrets=()=>({...settings.get(),apiKey:'',asrKey:'',visionKey:''});
  try{
   const integrity=process.platform==='darwin'?{platform:'darwin',arch:process.arch}:verifyPortable(path.dirname(process.execPath));
   const runtime=assertRuntime({app});
@@ -169,6 +174,12 @@ async function run({app,win,store,dataPath,tray,trayMenu}){
   assert.ok(tray&&!tray.isDestroyed(),'Tray did not initialize');
   const restore=trayMenu.getMenuItemById('restore'),exit=trayMenu.getMenuItemById('exit');
   assert.ok(restore&&exit);
+  if(process.platform==='win32'){
+    assert.equal(app.getName(),'HM');
+    assert.equal(win.getTitle(),'HM');
+    assert.equal(await evaluate("document.querySelector('.brand').textContent.trim()"),'HM');
+    assert.deepEqual([restore.label,exit.label],['打开 HM','退出 HM']);
+  }
   const hide=async()=>{
     await evaluate("document.querySelector('#workspace .tray-button').click()");
     const until=Date.now()+3500;while(win.isVisible()&&Date.now()<until)await new Promise(r=>setTimeout(r,30));
@@ -222,6 +233,7 @@ async function run({app,win,store,dataPath,tray,trayMenu}){
   const result={passed:true,scope:'Packaged desktop controls and SQLite, synthetic resume selected in place of the native file picker, offline',studentChecks,trayCheck:{clickRestores:true,menuRestores:true,manualSessionPaused:true,answerPreserved:true},projectChoice:{project,singleQuestion:true,exclusiveCitation:true},...runtime,integrity,electron:process.versions.electron,node:process.versions.node,testDataPath:dataPath};
   fs.mkdirSync(path.dirname(output),{recursive:true});fs.writeFileSync(output,JSON.stringify(result,null,2));exit.click();return result;
  }catch(error){fs.mkdirSync(path.dirname(output),{recursive:true});fs.writeFileSync(output,JSON.stringify({passed:false,error:error.message},null,2));app.exit(1);throw error;}
+ finally{if(process.platform==='win32')settings.secrets=originalSecrets;}
 }
 // Offline regression through the real renderer and IPC. Only ASR delivery and image model output are synthetic.
 async function runSubmissionCheck({app,win,store,dataPath,settings}){

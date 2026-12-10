@@ -2,7 +2,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const crypto = require('node:crypto');
-const { spawnSync } = require('node:child_process');
+const { execFileSync, spawnSync } = require('node:child_process');
 
 const SOURCE_FILES = Object.freeze(['tray.png','main.cjs','preload.cjs','desktop.cjs','capture-main.cjs','capture-session.js','opus-transport.js','asr.cjs','knowledge.cjs','common-bank.cjs','common-bank.json','preparation.js','backup.cjs','document-import.cjs','settings.cjs','providers.cjs','questions.js','index.html','ui.js','styles.css','region.html','region.js','portable-check.cjs','review.cjs','review-page.html']);
 const json = file => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -34,7 +34,10 @@ function plan(root = __dirname) {
   if (process.platform === 'win32') {
     const exe = fs.readFileSync(path.join(runtime, 'electron.exe'));
     const pe = exe.readUInt32LE(0x3c);
-    if (exe.toString('ascii', pe, pe + 4) !== 'PE\0\0' || exe.readUInt16LE(pe + 4) !== 0x8664) throw new Error('Electron executable must be Windows x64');
+    if (exe.toString('ascii', pe, pe + 4) !== 'PE\0\0' || exe.readUInt16LE(pe + 4) !== 0x8664 || exe.readUInt16LE(pe + 24) !== 0x20b) throw new Error('Electron executable must be Windows x64 PE32+');
+    // In PE32+, the fifth data directory is the Authenticode certificate table.
+    const certificateDirectory = pe + 24 + 112 + 4 * 8;
+    if (exe.readUInt32LE(certificateDirectory + 4)) throw new Error('Branding a signed Electron runtime would invalidate its signature');
   }
   const packages = new Map(), rootEdges = [];
   function visit(from, name, optional) {
@@ -70,10 +73,10 @@ function copyTree(source, destination, filter = () => true) {
 function files(root, directory = root) {
   return fs.readdirSync(directory).sort().flatMap(name => { const file = path.join(directory,name),stat=fs.lstatSync(file);if(stat.isSymbolicLink())throw new Error('Unexpected symlink');return stat.isDirectory()?files(root,file):[{path:slash(path.relative(root,file)),size:stat.size,sha256:hash(file)}]; });
 }
-function writeApplication(p, app) {
+function writeApplication(p, app, productName) {
   fs.mkdirSync(app,{recursive:true});
   for(const file of p.sourceFiles) fs.copyFileSync(path.join(p.root,file),path.join(app,file));
-  const productionPackage={name:p.pkg.name,version:p.pkg.version,private:true,description:p.pkg.description,main:p.pkg.main,dependencies:p.pkg.dependencies};
+  const productionPackage={name:p.pkg.name,productName,version:p.pkg.version,private:true,description:p.pkg.description,main:p.pkg.main,dependencies:p.pkg.dependencies};
   fs.writeFileSync(path.join(app,'package.json'),JSON.stringify(productionPackage,null,2));
   const lockedPackages={'':productionPackage};
   const skipDirs=new Set(['node_modules','.git','.github','test','tests','__tests__','examples','example','demo','demos','coverage','benchmark','benchmarks']);
@@ -87,21 +90,30 @@ function writeApplication(p, app) {
 function build({ root = __dirname, zip = false } = {}) {
   if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('Build on Windows x64');
   const p = plan(root), stamp = new Date().toISOString().replace(/[-:.]/g,'');
+  if (p.pkg.name !== 'hm' || p.pkg.productName !== 'HM') throw new Error('Windows portable package requires name hm and productName HM');
+  const executable = p.pkg.productName + '.exe';
   if (!fs.readFileSync(path.join(p.root,'main.cjs'),'utf8').includes('./portable-check.cjs')) throw new Error('Integrate packaged --self-test in main.cjs before building');
-  const output = path.join(p.root,'dist',`InterviewAssistant-${p.pkg.version}-win32-x64-${stamp}`);
+  const output = path.join(p.root,'dist',`${p.pkg.productName}-${p.pkg.version}-win32-x64-${stamp}`);
   fs.mkdirSync(path.dirname(output),{recursive:true});fs.mkdirSync(output); // Never overwrite an existing build.
   const app = path.join(output,'resources','app');
   try {
     copyTree(p.runtime,output,source => path.basename(source) !== 'default_app.asar');
-    // Electron's Windows app.isPackaged depends on the executable name; keep all runtime assets unchanged.
-    fs.renameSync(path.join(output,'electron.exe'),path.join(output,'InterviewAssistant.exe'));
-    writeApplication(p,app);
+    fs.renameSync(path.join(output,'electron.exe'),path.join(output,executable));
+    const rcEdit = path.join(p.root,'node_modules','rcedit','bin','rcedit-x64.exe');
+    execFileSync(rcEdit, [path.join(output,executable),
+      '--set-version-string','ProductName',p.pkg.productName,
+      '--set-version-string','FileDescription',p.pkg.productName,
+      '--set-version-string','InternalName',executable,
+      '--set-version-string','OriginalFilename',executable,
+      '--set-file-version',p.pkg.version,'--set-product-version',p.pkg.version
+    ], {windowsHide:true});
+    writeApplication(p,app,p.pkg.productName);
     fs.copyFileSync(path.join(p.root,'PORTABLE.md'),path.join(output,'PORTABLE.md'));
     fs.copyFileSync(path.join(p.root,'README-student.md'),path.join(output,'README.md'));
     fs.writeFileSync(path.join(output,'THIRD_PARTY_NOTICES.txt'),'Electron '+p.electronVersion+' — see LICENSE and LICENSES.chromium.html\n\n'+p.packages.map(entry=>`${entry.name}@${entry.version}\nLicense: ${typeof entry.license==='string'?entry.license:JSON.stringify(entry.license)}\nPackage: resources/app/${entry.path}\n`).join('\n'));
     // The runtime discovers resources/app itself. No Node/npm/Electron resolver or external app path is involved.
-    fs.writeFileSync(path.join(output,'Launch.cmd'),'@echo off\r\nsetlocal\r\nset ELECTRON_RUN_AS_NODE=\r\nset NODE_PATH=\r\nset NODE_OPTIONS=\r\nstart "" "%~dp0InterviewAssistant.exe" %*\r\n','ascii');
-    const manifest={schemaVersion:1,appVersion:p.pkg.version,electronVersion:p.electronVersion,platform:'win32',arch:'x64',createdAt:new Date().toISOString(),sourceLockSHA256:p.lockHash,appPath:'resources/app',executable:'InterviewAssistant.exe',launcher:'Launch.cmd',sourceFiles:p.sourceFiles,rootDependencies:p.rootEdges,dependencies:p.packages,files:files(output)};
+    fs.writeFileSync(path.join(output,'Launch.cmd'),`@echo off\r\nsetlocal\r\nset ELECTRON_RUN_AS_NODE=\r\nset NODE_PATH=\r\nset NODE_OPTIONS=\r\nstart "" "%~dp0${executable}" %*\r\n`,'ascii');
+    const manifest={schemaVersion:1,productName:p.pkg.productName,appVersion:p.pkg.version,electronVersion:p.electronVersion,platform:'win32',arch:'x64',createdAt:new Date().toISOString(),sourceLockSHA256:p.lockHash,appPath:'resources/app',executable,launcher:'Launch.cmd',sourceFiles:p.sourceFiles,rootDependencies:p.rootEdges,dependencies:p.packages,files:files(output)};
     fs.writeFileSync(path.join(output,'portable-manifest.json'),JSON.stringify(manifest,null,2));
     const result=require('./portable-check.cjs').verifyPortable(output);
     if(zip){

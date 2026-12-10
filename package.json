@@ -1,8 +1,9 @@
 {
-  "name": "interview-assistant-local",
-  "version": "0.10.11",
+  "name": "hm",
+  "productName": "HM",
+  "version": "0.10.12",
   "private": true,
-  "description": "Local desktop assistant for interview practice",
+  "description": "HM",
   "main": "main.cjs",
   "scripts": {
     "start": "electron .",
@@ -12,7 +13,8 @@
     "package:portable": "node package-portable.cjs --build"
   },
   "devDependencies": {
-    "electron": "45.3.3"
+    "electron": "45.3.3",
+    "rcedit": "5.0.2"
   },
   "dependencies": {
     "jszip": "3.10.2",

@@ -1,6 +1,6 @@
 # 同学更新手册
 
-全班用同一个入口。浏览和下载源码可以直接打开链接。要报问题或提交代码，登录自己的 GitHub 账号即可。关老师负责合并和发版。[面试助手主仓库](https://github.com/yunchangxiaoguan/interview-assistant)
+全班用同一个入口。浏览和下载源码可以直接打开链接。要报问题或提交代码，登录自己的 GitHub 账号即可。关老师负责合并和发版。[HM 主仓库](https://github.com/yunchangxiaoguan/interview-assistant)
 
 ## 我只想用，或者反馈一个问题
 

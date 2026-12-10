@@ -1,10 +1,10 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' blob:; worker-src 'self' blob:; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'">
-<title>面试助手</title><link rel="stylesheet" href="styles.css"></head><body>
-<aside class="app-sidebar"><div class="brand"><span class="brand-icon">问</span><div>面试助手</div></div>
+<title>HM</title><link rel="stylesheet" href="styles.css"></head><body>
+<aside class="app-sidebar"><div class="brand"><span class="brand-icon">HM</span></div>
 <nav aria-label="工作区"><button class="nav active" data-page="prepare">面试辅助</button><button class="nav" data-page="history">面试记录</button><button class="nav" data-page="knowledge">知识库与问答</button><button class="nav" data-page="settings">服务设置</button></nav>
 <div class="aside-bottom"><button class="tray-button" hidden>收起到托盘</button><label class="profile-label" for="profile">当前人物</label><select id="profile"></select><button id="new-profile" class="quiet">＋ 新建人物资料</button></div></aside>
-<main><header><div><p class="eyebrow">面试助手</p><h1 id="page-title">面试准备</h1></div><label class="window-opacity" hidden>窗口不透明度 <select class="window-opacity-choice"></select></label><div class="protection" id="protection">正在检查窗口保护</div></header>
+<main><header><div><h1 id="page-title">面试准备</h1></div><label class="window-opacity" hidden>窗口不透明度 <select class="window-opacity-choice"></select></label><div class="protection" id="protection">正在检查窗口保护</div></header>
 <div id="notice" role="status" class="notice" hidden></div>
 <section id="prepare" class="page active" aria-label="面试准备">
 <div class="prep-section"><h2>面试资料</h2><p>当前使用 <span id="prep-profile">我的资料</span> 的知识库和问答。</p><button id="prep-resume-import">导入简历并整理</button> <button id="prep-trial">试问一题</button></div>
@@ -13,7 +13,7 @@
 <footer class="prep-footer"><button id="enter-meeting" class="primary">前往面试</button><p class="muted">进入面试页后，点击「开始面试」开始本场。</p></footer>
 </section>
 <section id="workspace" class="page" aria-label="面试现场">
-<div class="shortcut-strip"><strong>面试辅助快捷键</strong><span><kbd>Ctrl + P</kbd> 固定／解除固定</span><span><kbd>Ctrl + Enter</kbd> 发送问题</span><span><kbd>Ctrl + Shift + S</kbd> 框选截图</span><label class="window-opacity" hidden>窗口不透明度 <select class="window-opacity-choice"></select></label><button class="tray-button" hidden>收起到托盘</button><button id="leave-meeting">返回准备页</button></div>
+<div class="shortcut-strip"><strong>快捷键</strong><span><kbd>Ctrl + P</kbd> 固定／解除固定</span><span><kbd>Ctrl + Enter</kbd> 发送问题</span><span><kbd>Ctrl + Shift + S</kbd> 框选截图</span><label class="window-opacity" hidden>窗口不透明度 <select class="window-opacity-choice"></select></label><button class="tray-button" hidden>收起到托盘</button><button id="leave-meeting">返回准备页</button></div>
 <div class="meeting-grid">
 <section class="question-panel"><h2>本场问题</h2><div id="question-list" aria-label="按题名回看"></div><div class="answer-navigation"><button id="answer-prev" disabled>上一题</button><span id="answer-position" class="muted"></span><button id="answer-next" disabled>下一题</button><button id="answer-latest" disabled>最新</button></div><label class="pin-control"><input type="checkbox" id="pin-answer"> 固定当前答案</label></section>
 <div class="answer-column">

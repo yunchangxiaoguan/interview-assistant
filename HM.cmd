@@ -7,4 +7,4 @@ if not exist "node_modules\electron\dist\electron.exe" (
   exit /b 1
 )
 set "ELECTRON_RUN_AS_NODE="
-start "" "%~dp0node_modules\electron\dist\electron.exe" "%~dp0."
+start "HM" "%~dp0node_modules\electron\dist\electron.exe" "%~dp0."

@@ -67,7 +67,7 @@ function openWindowOpacity(file) {
 
 function createMainWindow({ preload, html, skipTaskbar = false, opacityPercent = 100 }) {
   const win = secureWindow({ width: 1360, height: 900, minWidth: 980, minHeight: 640,
-    title: '面试助手 · 本地验证', backgroundColor: '#10151f', autoHideMenuBar: true, skipTaskbar }, preload);
+    title: 'HM', backgroundColor: '#10151f', autoHideMenuBar: true, skipTaskbar }, preload);
   if (opacityPercent !== 100 && process.platform === 'win32') win.setOpacity(opacityPercent / 100);
   win.once('ready-to-show', () => { if (!win.isDestroyed()) win.show(); });
   win.loadFile(html);

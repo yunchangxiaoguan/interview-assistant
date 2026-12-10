@@ -1,6 +1,6 @@
-# Windows 便携版
+# HM · Windows 便携版
 
-解压整个目录，双击 `Launch.cmd`。请保留 `InterviewAssistant.exe`、`resources`、`locales` 及其他附带运行文件的相对位置。此目录包含 Windows x64 Electron 运行时和锁定的生产依赖，不需要另装 Node.js、npm 或面试狗。运行时按正式应用改名，以确保 Electron 采用正确的打包应用模式；入口不经过 npm 的 Electron 启动器。
+解压整个目录，双击 `HM.exe` 或 `Launch.cmd`。请保留 `resources`、`locales` 及其他附带运行文件的相对位置。包内已含 Windows x64 Electron 运行时和锁定的生产依赖。
 
 点击「暂停并收起」后，可点击 Windows 通知区域的橙色对话框图标找回窗口。重新打开后，录音场次点「恢复录音」，打字场次点「继续面试」。托盘不可用时，窗口保留常规任务栏入口。
 
@@ -32,7 +32,7 @@
 
 执行 `node portable-check.cjs --verify <便携目录>` 可在开发机验证完整清单、缺件、额外文件、启动参数及依赖闭包。此项需要开发机 Node，仅用于构建核验，用户运行软件不需要 Node。
 
-在便携目录运行 `InterviewAssistant.exe --self-test --self-test-output=C:\某个目录\portable-self-test.json`，可用包内运行时执行独立离线自测。自测检查应用与依赖确实从本包加载，并使用临时资料完成界面显示和本地问答；不会使用真实用户数据库或调用云服务。省略输出参数时，结果保存在该轮临时资料目录。自测窗口短暂出现属于正常现象。开发工程仍使用自己的开发自测入口。
+在便携目录运行 `HM.exe --self-test --self-test-output=C:\某个目录\portable-self-test.json`，可用包内运行时执行独立离线自测。自测会以临时资料检查应用加载、界面显示和本地问答。省略输出参数时，结果保存在该轮临时资料目录。
 
 ## 验收边界
 

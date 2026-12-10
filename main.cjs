@@ -12,8 +12,17 @@ const { streamAnswer, buildMessages, buildRecognitionMessages, hasSourceContradi
 const { chooseAnswer, offlineAnswer, entries: commonQuestions } = require('./common-bank.cjs');
 
 const selfTest = process.argv.includes('--self-test') || process.argv.includes('--integrated-check') || process.argv.includes('--vision-check');
-app.setName('Interview Assistant Local');
-if (selfTest) app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'interview-assistant-test-')));
+app.setName('HM');
+if (process.platform==='win32') app.setAppUserModelId('HM');
+if (selfTest) app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'hm-test-')));
+else if (!app.commandLine.hasSwitch('user-data-dir')) {
+  // Keep the original Chromium profile, including the key used to decrypt saved service credentials.
+  const legacy=path.join(app.getPath('appData'),'Interview Assistant Local');
+  if (!fs.existsSync(path.join(app.getPath('userData'),'knowledge.sqlite')) && fs.existsSync(path.join(legacy,'knowledge.sqlite'))) {
+    app.setPath('userData',legacy);
+    app.setPath('sessionData',legacy);
+  }
+}
 let win, store, settings, capture, tray, trayMenu, asrEpoch=0;
 const activeAnswers = new Map();
 const recognizers = new Map();
@@ -137,11 +146,11 @@ function installTray(){
     const icon=nativeImage.createFromPath(path.join(__dirname,'tray.png'));
     if(icon.isEmpty())return;
     tray=new Tray(process.platform === 'darwin' ? icon.resize({width:18,height:18}) : icon);
-    tray.setToolTip('面试助手 · 点击打开');
+    tray.setToolTip('HM');
     trayMenu=Menu.buildFromTemplate([
-      {id:'restore',label:'打开面试助手',click:restoreWindow},
+      {id:'restore',label:'打开 HM',click:restoreWindow},
       {type:'separator'},
-      {id:'exit',label:'退出面试助手',click:()=>app.quit()}
+      {id:'exit',label:'退出 HM',click:()=>app.quit()}
     ]);
     tray.setContextMenu(trayMenu);tray.on('click',restoreWindow);
   }catch{tray?.destroy();tray=null;trayMenu=null;}
@@ -319,7 +328,7 @@ async function boot() {
   });
   ipcMain.on('asr:frame',(event,frame)=>{if(!trusted(event) || !frame || !['system','mic'].includes(frame.source))return;try{recognizers.get(frame.source)?.sendFrame(frame);}catch{send('asr:status',{source:frame.source,state:'error',message:'音频发送失败，请暂停后重试'});}});
   handle('backup:export',async()=>{
-    const chosen=await dialog.showSaveDialog(win,{title:'备份本地资料（不含密钥）',defaultPath:'面试助手资料备份.json',filters:[{name:'资料备份',extensions:['json']}]});
+    const chosen=await dialog.showSaveDialog(win,{title:'备份本地资料（不含密钥）',defaultPath:'HM-backup.json',filters:[{name:'资料备份',extensions:['json']}]});
     if(chosen.canceled)return null;
     const {exportProfiles}=require('./backup.cjs');fs.writeFileSync(chosen.filePath,JSON.stringify(exportProfiles(store),null,2));return {saved:true};
   });
