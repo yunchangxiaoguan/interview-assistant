@@ -157,12 +157,16 @@ const retrievalTopics = {
   70:[/流式|首句|首字|首token|首块|第一句话/u, /延迟|耗时|计时|慢|等待|排查/u],
   228:[/工具|查单|查订单|订单查询/u,/归属|身份|用户id|租户id|越权|跨租户|隔离|别家|另一家|他人|别人的|其他(?:公司|租户)|授权/u],
   229:[/工具|白名单/u,/归属|身份|越权|跨租户|隔离|别家|另一家|他人|别人的|其他(?:公司|租户)|对象/u],
+  234:[/harness|运行框架|运行时|脚手架/u],
   261:[/评测|评估|模型应用|成功率|准确率/u,/达标线|验收线|门槛|阈值|合格线|验收标准|才能交付|(?:成功率|准确率|验收)红线/u,
     /依据|(?:为什么|为何|为啥|怎么|如何|谁).{0,4}(?:定|设|选)|通用|都应该|都适用|统一|一刀切|同一(?:条|套|标准)/u],
   294:[/资源|集群|配额|限流|限频|吞吐|并发|队列|拖垮|占满|抢占|挤占|词元|速率|过载/u],
   366:[/apikey|密钥|换钥|访问凭证/u,/轮换|轮替|换钥|换新|更换|停用|作废|切换|撤销|泄[漏露]|不停[服机]|一把.{0,4}密钥/u],
   238:[/rag|知识库/u,/流程|完整|从.{0,12}(?:文档|知识库|入库)|哪些步骤/u],
+  248:[/重排/u],
   280:[/微调|prompt|rag/u],
+  284:[/sft|dpo|监督微调|偏好(?:数据|优化|训练)/u],
+  316:[/缓存|cache/u],
   336:[/语气|口吻|风格|员工.{0,12}客户/u],
   343:[/快照|检查点|恢复|langgraph|get_state/u],
   209:[/agent/u],
@@ -369,7 +373,13 @@ const shortTermAnswers = {
   rag:'如果这里说的是 RAG，它指检索增强生成：先检索与问题相关的资料，再让模型依据资料作答。仅凭这句读音还无法确定所指。',
   redis:'如果这里说的是 Redis，它是常用于缓存的内存键值存储，可以给键设置过期时间。这句读音也可能是一个专名。'
 };
-function chooseAnswer(question, result, {conditions = {}, previous = [], uncertainTerm} = {}) {
+function chooseAnswer(question, result, options = {}) {
+  const routed=routeAnswer(question,result,options);
+  if(options.modelAvailable!==false || routed.decision==='direct')return routed;
+  return offlineAnswer(question,routed);
+}
+function routeAnswer(question, result, {conditions = {}, previous = [], uncertainTerm, modelAvailable} = {}) {
+  if(result.needsProjectClarification)result={...result,needsProjectClarification:false,personalIntent:'project',items:[],projectChoices:[]};
   // An unscoped search can return general study notes for a question about
   // the candidate's real deployment. Only a confirmed answer or project can
   // establish what that team actually used.
@@ -389,7 +399,8 @@ function chooseAnswer(question, result, {conditions = {}, previous = [], uncerta
     const items = result.personalIntent || result.resolvedProject ? result.items : [];
     return {...result, decision:items.length?'retrieve':'none', route:items.length?'结合个人资料生成':'模型生成', answer:undefined, items};
   }
-  if (result.decision === 'direct' && !previous.length) return {...result, route:'个人原答案'};
+  const previousConstraint=previous.some(t=>t.role==='user'&&/接下来|从现在|用(?:英文|英语|日语)|只(?:讲|说|用|能)|不能|不得|不要|不许|必须|限制|不超过|控制在|前提|如果|假设|限于|版本|\d+\.\d+/u.test(t.content));
+  if (result.decision === 'direct' && !previousConstraint) return {...result, route:'个人原答案'};
   // A short, complete first-person introduction already in the student's
   // resume can be spoken verbatim. Never echo a contact block or a full CV.
   if(result.plainIntroduction && !Object.values(conditions).some(Boolean) && result.items.length===1 &&
@@ -401,8 +412,12 @@ function chooseAnswer(question, result, {conditions = {}, previous = [], uncerta
       return {...result,decision:'direct',route:'本人资料原文',answer:spoken};
     }
   }
-  if (common && !contextual && result.decision !== 'direct') return {...result, decision:'direct',
-    route:'公共题库快答', answer:common.answer, items:[commonCitation('common:' + common.id, revision)]};
+  if (common && !contextual && result.decision !== 'direct'){
+    const items=[commonCitation('common:' + common.id, revision)];
+    if(modelAvailable===true && questionKey(question)!==questionKey(common.question))return {...result,decision:'retrieve',route:'参考公共题库生成',items};
+    return {...result,decision:'direct',route:'公共题库快答',answer:common.answer,items};
+  }
+  if(result.businessScenario&&result.decision!=='direct')return {...result,decision:'none',route:'模型生成',items:[]};
   if(result.ordinalExcerpt && result.items.length===1 && !conditions.technologyVersion && !conditions.role &&
     !(previous||[]).some(t=>t.role==='user'&&/用英文|时间控制|只(?:讲|说)|不要|必须|限制|接下来|假设/.test(t.content))){
     const spoken=result.items[0].text.trim();
@@ -417,12 +432,7 @@ function chooseAnswer(question, result, {conditions = {}, previous = [], uncerta
       return {...result,decision:'direct',route:'本人项目原文',answer:spoken+note};
     }
   }
-  if (result.personalIntent && !result.items.length && !result.needsProjectClarification) {
-    const answer = result.personalIntent === 'introduction'
-      ? '当前人物缺少可用的自我介绍资料。可以先说自己的方向，再讲一个能核实的项目和本人职责。'
-      : result.personalIntent==='experience'?'当前资料未记录这项个人信息，请按本人的真实情况回答。':'当前资料未记录这项个人经历。请先确认所指项目、本人负责的工作和可以核对的结果。';
-    return {...result, decision:'direct', route:'个人资料待补', answer,items:[]};
-  }
+  if (result.personalIntent && !result.items.length)return {...result,decision:'none',route:'模型参考说法',answer:undefined};
   if (!contextual && result.decision!=='direct' && !result.items.some(i=>i.kind==='qa'&&i.score===1)) {
     const filler=/如何|怎么|什么|为什么|怎么样|请问|请你|讲讲|一下|可以|应该|需要|解释|相关|问题|一个|哪些|是否|区别|不同|方法|作用/gu;
     const terms=searchTerms(question.replace(filler,' '));
@@ -440,4 +450,48 @@ function chooseAnswer(question, result, {conditions = {}, previous = [], uncerta
   return {...result, decision:result.items.length?'retrieve':'none',
     route:result.items.length?'结合个人资料生成':'模型生成'};
 }
-module.exports = {entries, findCommonAnswer, commonCitation, chooseAnswer, relatedQuestions};
+function offlineAnswer(question,result){
+  const local=(answer,items=[])=>({...result,decision:'direct',route:'离线参考说法',answer,items});
+  const personal=result.personalIntent;
+  const metric=/多少|几成|准确率|吞吐|并发|占比|多少毫秒/u.test(question);
+  if(personal==='experience'&&result.items.length)return local(result.items.map(i=>i.text.replace(/[。；;]+$/u,'')+'。').join(''),result.items);
+  if(personal==='introduction'){
+    for(const item of result.items){
+      const lines=item.text.split(/[。\n]/u).map(s=>s.trim()).filter(s=>/^我(?:是|叫|主要|负责|目前|做过|参与)/u.test(s)&&s.length<=100&&!/建议|电话|邮箱|手机|@|\d{7}/u.test(s));
+      if(lines.length)return local(lines.slice(0,3).join('。')+'。',[item]);
+    }
+  }
+  if(personal==='project' && result.items.length){
+    const item=result.items.find(i=>i.kind==='qa'&&i.score===1)||
+      result.items.find(i=>i.evidenceType==='简历项目原文'||i.evidenceType==='本人确认项目卡')||result.items[0];
+    const passages=item.text.split(/[\n。；;]/u).map(s=>s.trim()).filter(s=>s&&s.length<=230&&
+      !/建议|可考虑|考虑采用|推荐|计划|备选|拟采用|可以说|话术|候选人|待(?:确认|填写)|举例|示例|参考回答|来源[：:]|电话|邮箱|手机|@|\d{7}/u.test(s));
+    let facts=passages.filter(s=>!/^(?:第.{1,4}项目|项目(?:名称|[一二三四五六七八九十\d])?)[：:]?[^，,：:]{0,65}$/u.test(s))
+      .filter(s=>item.evidenceType!=='项目文档'||!/本人|我|个人职责/u.test(s)).slice(0,3);
+    if(metric){
+      const fields=question.match(/(?:准确|召回|命中|成功|通过)率|吞吐(?:量)?|并发|p(?:50|90|95|99)|显存|延迟|占比|耗时|时延|qps/giu)||[];
+      facts=facts.flatMap(f=>f.split(/[，,]/u)).filter(f=>fields.some(field=>f.toLowerCase().includes(field.toLowerCase())));
+    }
+    if(facts.length){
+      const project=result.resolvedProject;
+      let spoken=facts.join('。').replace(/^(?:第.{1,4}项目|项目(?:名称|[一二三四五六七八九十\d])?)[：:]\s*/u,'我先讲').replace(/^(?:本人职责|我的职责)[：:]\s*/u,'我负责').replace(/^(?:项目描述|项目目标|业务目标)[：:]\s*/u,'项目要解决的是')+'。';
+      if(project&&!spoken.includes(project))spoken='我先讲'+project+'。'+spoken;
+      if(metric && !facts.some(s=>/\d+\s*(?:%|％|毫秒|秒|QPS)|未测|没有统计|未统计/iu.test(s)))spoken+='具体数值要按同一批样本和测试口径核实后才能给出。';
+      return local(spoken,[item]);
+    }
+  }
+  if(personal==='experience')return local('这项个人情况我需要核实后再给您准确答复。我可以先讲和这个岗位直接相关的经验，再单独确认您问到的细节。');
+  if(personal==='introduction')return local('您好，我想用一个具体例子介绍自己。我会从要解决的问题讲起，说明自己承担的那部分工作，再用一项可以核对的交付结果说明效果。');
+  if(personal==='project'){
+    if(metric)return local('具体数值我需要核对测试记录。我会先说明测的是哪一段、样本和环境是什么，再给出相同口径下的结果。');
+    if(/agents?|智能体/iu.test(question))return local('拿一个任务举例，我会先定义输入和合格输出，再决定哪些步骤交给工具、哪些需要模型判断。涉及多个智能体时，每一步都要交代谁接手、交回什么结果，以及失败时谁来处理。');
+    return local('我会先拿一条实际业务流程来讲，从谁发起任务、输入什么，一直讲到谁拿到结果。然后单独说明我能确认的职责，再用一次实际交付或测试来说明效果。');
+  }
+  if(result.generalAdvice && /客户|甲方|需求方|业务方|对接/u.test(question))return local('我会先请对方挑一个最不符合预期的例子，把当时的输入、演示结果和他希望看到的结果放在一起。这样才能分清是业务目标理解错了、数据不典型，还是功能确实没做好。双方定下验收标准后，我先改影响最大的那一步，用同一个例子复演，再换一条真实业务样例一起验收。');
+  if(result.items.length && !result.personalIntent){
+    const item=result.items[0];
+    if(item.sourceId?.startsWith('common:'))return local('有一部分可以先说明。'+item.text,[item]);
+  }
+  return local('我会先明确题目的前提，拿一个最小例子逐步验证，再说明这个结论在哪些条件下成立。具体结论需要核对后再给出。');
+}
+module.exports = {entries, findCommonAnswer, commonCitation, chooseAnswer, offlineAnswer, relatedQuestions};

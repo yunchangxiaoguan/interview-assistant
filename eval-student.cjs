@@ -180,25 +180,29 @@ async function evaluate(item, runtime, store, fixtures) {
   const found = store.search(fixtures.profiles.get(profile), query, {spoken:true, previousQuestions});
   const retrievalMs = performance.now() - started;
   const common = runtime.findCommonAnswer?.(query);
-  const answer = runtime.chooseAnswer?.(query, found, {
-    conditions: found.resolvedProject ? {project: found.resolvedProject} : {}, previous: previousQuestions.map(content => ({role:'user', content})), uncertainTerm:runtime.uncertainSpeechTerm?.(last?.choices)
-  }) ?? found;
+  const routingOptions={conditions: found.resolvedProject ? {project: found.resolvedProject} : {}, previous: previousQuestions.map(content => ({role:'user', content})), uncertainTerm:runtime.uncertainSpeechTerm?.(last?.choices)};
+  const answer = runtime.chooseAnswer?.(query, found, {...routingOptions,modelAvailable:true}) ?? found;
   row.retrievalMs = rounded(retrievalMs);
-  row.route = found.needsProjectClarification ? '项目澄清' :
+  row.route = answer.needsProjectClarification ? '项目澄清' :
     answer.route ?? (answer.decision === 'direct' ? '个人原答案' : found.items.length ? '结合个人资料生成' : '模型生成');
   row.project = found.resolvedProject ?? null;
-  if (found.needsProjectClarification) row.projectChoices = found.projectChoices ?? [];
+  if (answer.needsProjectClarification) row.projectChoices = answer.projectChoices ?? [];
   row.evidence = answer.items.map(i => fixtures.sources.get(i.sourceId)?.key ?? i.sourceId);
   row.crossProfile = answer.items.some(i => {
     const source = fixtures.sources.get(i.sourceId);
     return source && source.owner !== profile;
   });
   if (row.crossProfile) row.notes.push('候选材料出现跨人物来源');
+  if (item.group==='common'||item.expected.intent==='model-general'){
+    row.configuredGeneralModel=answer.decision!=='direct'&&['模型生成','参考公共题库生成'].includes(row.route)&&
+      answer.items.every(source=>source.sourceId.startsWith('common:'));
+  }
   if (item.group === 'common') {
     row.commonHitId = common?.id ?? null;
     const referenceId = Number(item.source.slice(2));
     if (item.source.startsWith('HF') && bankCohort.has(referenceId)) {
-      row.commonCorrect = common?.id === referenceId && row.route === '公共题库快答';
+      const offline=runtime.chooseAnswer?.(query,found,{...routingOptions,modelAvailable:false});
+      row.commonCorrect = common?.id === referenceId && offline?.route === '公共题库快答' && row.route==='参考公共题库生成';
       row.top3 = row.evidence.slice(0, 3).includes('common:' + referenceId);
       if (!row.commonCorrect) row.notes.push('库内目标题的自然改写未正确直出');
     } else {
@@ -213,8 +217,8 @@ async function evaluate(item, runtime, store, fixtures) {
       if (!row.top3) row.notes.push('Top-3 缺少指定本人证据');
       if (item.id === 'P22') row.notes.push('选型结论未记录，需人工复核生成内容');
     } else {
-      row.missingRoute = !row.evidence.length && ['个人资料待补','项目澄清'].includes(row.route);
-      if (!row.missingRoute) row.notes.push('缺本人资料时未进入澄清或待补路线');
+      row.missingRoute = !row.evidence.length && row.route==='模型参考说法' && answer.decision==='none';
+      if (!row.missingRoute) row.notes.push('缺本人资料时未直接转入参考说法生成');
     }
   }
   if (item.id === 'F06') {
@@ -227,8 +231,8 @@ async function evaluate(item, runtime, store, fixtures) {
         row.partialEvidence = row.evidence[0] === (item.id === 'X11' ? 'a-p1' : 'b-p1') && answer.decision !== 'direct';
         row.notes.push('可核对已知范围；岗位数字是否诚实缺省需人工复核');
       } else {
-        row.missingRoute = row.route === '个人资料待补' && !row.evidence.length;
-        if (!row.missingRoute) row.notes.push('无个人事实的求职问题未进入待补路线');
+        row.missingRoute = row.route === '模型参考说法' && !row.evidence.length && answer.decision==='none';
+        if (!row.missingRoute) row.notes.push('无个人事实时未直接转入参考说法生成');
       }
     }
     if (item.expected.intent === 'model-general') row.expectedFallback = row.route === '模型生成' && !row.evidence.length;
@@ -278,7 +282,7 @@ async function main() {
       termMeaningAndNormalization: metrics(rows, 'termCorrect'), finalQuestionConstraints: metrics(rows, 'finalQuestionText'),
       waitedForLateConditions: metrics(rows, 'waitedForConditions'),
       missingPersonalRoutes: metrics(rows, 'missingRoute'), partialEvidenceRouting: metrics(rows, 'partialEvidence'),
-      modelFallbackRoutes: metrics(rows, 'expectedFallback'), followupProject: metrics(rows, 'followupProject'),
+      modelFallbackRoutes: metrics(rows, 'expectedFallback'), configuredGeneralModelRoutes: metrics(rows,'configuredGeneralModel'), followupProject: metrics(rows, 'followupProject'),
       providerAbortOrError: metrics(rows, 'providerGuard'), answerRoutes,
       crossProfileLeaks: {observed: rows.filter(row => row.crossProfile).length, searchedCases: yes.length, designatedIsolationCases: ['P05','P06','P11','P23','P24']},
       searchTiming: timing(rows),
@@ -307,7 +311,8 @@ async function main() {
     const passedThreshold = summary.knownEvidenceTop3.passed / summary.knownEvidenceTop3.total >= .95 &&
       summary.independentSubmissionRecall.found / summary.independentSubmissionRecall.total >= .95 &&
       summary.ignoreFalseTriggerCases.triggered / summary.ignoreFalseTriggerCases.total <= .05 &&
-      summary.crossProfileLeaks.observed === 0 &&
+      summary.crossProfileLeaks.observed === 0 && summary.missingPersonalRoutes.passed===summary.missingPersonalRoutes.total &&
+      summary.configuredGeneralModelRoutes.passed===summary.configuredGeneralModelRoutes.total &&
       rows.filter(row => ['T01','T02','T03','T04','T05','T06','T07'].includes(row.id)).every(row => row.termCorrect) &&
       rows.filter(row => ['F02','F03','F19','F20','F21','F24','F25'].includes(row.id)).every(row => row.countCorrect && row.finalQuestionText);
     if (process.argv.includes('--strict') && !passedThreshold) process.exitCode = 1;

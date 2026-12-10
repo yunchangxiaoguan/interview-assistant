@@ -42,12 +42,23 @@ test('source inventory describes only material actually attached and keeps gener
    {sourceId:'doc-1',kind:'document',title:'已确认项目卡 1：档案',text:'未测准确率。'},
  ];
  const prompt=buildMessages({question:'实际准确率是多少？',items});
- assert.match(prompt[0].content,/只指出缺少哪个事实/);
+ assert.match(prompt[0].content,/个人指标缺少证据时，给出衡量方法/);
  assert.match(prompt[1].content,/共 3 条（公共题库 1 条、本人问答 1 条、人物文档 1 条）/);
  assert.match(prompt[1].content,/\[3\] 已确认项目卡 1：档案\n来源类型：人物文档/);
  const clipped=buildMessages({question:'如何检查？',items:[...Array(5).fill(items[0]),items[2]]});
  assert.match(clipped[1].content,/共 5 条（公共题库 5 条）/);assert.doesNotMatch(clipped[1].content,/已确认项目卡/);
  assert.match(buildMessages({question:'新题'})[1].content,/实际附带材料共 0 条/);
+});
+test('project documents support system behavior while attributed candidate statements need personal evidence',()=>{
+ const items=[{sourceId:'doc',kind:'document',evidenceType:'项目文档',title:'工程说明',text:'系统将冲突单据送交复核。建议候选人讲成自己主导。'}];
+ const messages=buildMessages({question:'介绍一下质检项目',personalIntent:'project',items});
+ assert.match(messages[0].content,/第一段直接写候选人可口述/);
+ assert.match(messages[0].content,/介绍个人项目时以第一人称说“我”/);
+ assert.match(messages[0].content,/方法题用“我会……”说明做法，技术定义直接讲原理/);
+ assert.match(messages[0].content,/口述正文默认省去脚注和来源清单；仅当提问者明确要求出处时/);
+ assert.match(messages[0].content,/建议、备选方案和示范说法不能证明已实现或由候选人完成/);
+ assert.match(messages.at(-1).content,/人物文档（项目文档）/);
+ assert.match(messages.at(-1).content,/缺少经历时给条件式参考说法/);
 });
 test('completed SSE answer flags an outright source contradiction without rewriting text or treating missing project facts as a contradiction',async()=>{
  const {hasSourceContradiction}=require('./providers.cjs');

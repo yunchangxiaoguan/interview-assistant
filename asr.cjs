@@ -42,6 +42,38 @@ function resolveASRURL(baseURL) {
   return `wss://${parsed.hostname}/api-ws/v1/inference`;
 }
 
+// https://help.aliyun.com/zh/model-studio/non-realtime-speech-recognition-user-guide
+async function recognizeDialectSentence({apiKey, url, pcm, fetchFn, signal}) {
+  if (!apiKey?.trim()) throw new Error('请先在服务设置中配置百炼语音密钥');
+  if (!(pcm instanceof Uint8Array) || !pcm.length || pcm.length % 2 || pcm.length > 90 * 32000)
+    throw new Error('没有可重听的完整句子音频（每句最多 90 秒）');
+  const host = new URL(resolveASRURL(url)).hostname;
+  const {wav} = require('./review.cjs');
+  const audio = Buffer.concat([...wav([{sample:0, pcm}], pcm.length / 2)]);
+  const timeout = AbortSignal.timeout(30000);
+  let result;
+  try {
+    const response = await fetchFn(`https://${host}/api/v1/services/aigc/multimodal-generation/generation`, {
+      method:'POST', redirect:'error', credentials:'omit', signal:AbortSignal.any([signal, timeout]),
+      headers:{Authorization:'Bearer '+apiKey.trim(), 'Content-Type':'application/json', 'X-DashScope-SSE':'disable'},
+      body:JSON.stringify({model:'qwen-audio-3.1-asr-flash',
+        input:{messages:[{role:'user',content:[{type:'input_audio',input_audio:{data:'data:audio/wav;base64,'+audio.toString('base64')}}]}]},
+        parameters:{format:'wav',sample_rate:'16000',keep_dialect:true}})
+    });
+    if (!response.ok) {
+      const hint = {401:'请核对百炼密钥',403:'请核对业务空间及模型权限',404:'请核对模型是否已开通',429:'请求限流，请稍后再试'}[response.status];
+      throw Object.assign(new Error('口音重听失败，'+(hint || '百炼返回 HTTP '+response.status)), {provider:true});
+    }
+    result = await response.json();
+  } catch (error) {
+    if (error.provider) throw error;
+    throw new Error(signal.aborted?'本段口音重听已取消':timeout.aborted?'口音重听超时，可重试':'口音重听未取得结果，请检查网络后重试');
+  }
+  const text = result?.output?.text;
+  if (typeof text !== 'string' || !text.trim() || text.length > 8000) throw new Error('百炼未返回可用的本句转写');
+  return text.trim();
+}
+
 function createASR({ apiKey = process.env.DASHSCOPE_API_KEY,
   url = process.env.DASHSCOPE_BASE_URL, model = DEFAULT_ASR_MODEL,
   format = 'pcm',
@@ -340,4 +372,4 @@ const SERVICE_ERRORS = new Map([
   ['ServiceUnavailable', '百炼服务暂不可用，请稍后重试']
 ]);
 
-module.exports = { DEFAULT_ASR_MODEL, ASR_MODELS, validateASRModel, createASR, resolveASRURL };
+module.exports = { DEFAULT_ASR_MODEL, ASR_MODELS, validateASRModel, createASR, resolveASRURL, recognizeDialectSentence };

@@ -85,6 +85,115 @@ const anotherProject = /(?:另(?:外)?一(?:个|项)|别的|其他|下一个)项
 const cardTitle = /^已确认项目卡\s*[：:]?\s*(\d{1,3})\s*[：:]\s*([^｜|]+?)(?:[｜|](.+))?$/u;
 const resumeTitle = /简历|个人履历|\b(?:resume|curriculum vitae)\b/i;
 const exampleTitle = /模板|示例|范文|样例|教程|题库|指南|批改|写法|待确认|草稿|未确认/i;
+const coachingTitle = /话术|面经|追问|备答|建议|参考回答|面试准备|求职指导/u;
+const projectDocumentTitle = /项目|系统|平台|助手|引擎|中台|工作台|agent|rag/iu;
+function projectFileName(title){
+  const match=/^(?:\d{1,3}[_ .、-]+)?(.+?)[_ ·｜|-]+(?:需求(?:文档|说明书)|技术设计文档|设计文档|PRD|SRS)(?:[_ -]+(?:PRD|SRS))*$/iu.exec(title);
+  return match?.[1].trim();
+}
+function isProjectDocument(title){
+  if(exampleTitle.test(title)||coachingTitle.test(title)||/笔记|面试题|练习|知识点|基础概念|入门/u.test(title))return false;
+  return !!projectFileName(title)||/项目|系统|平台|助手|引擎|中台|工作台/u.test(title)||/^[a-z][a-z\d _-]+(?:agent|rag)(?:$|[（(｜|]|\s*(?:技术|开发|设计|说明)文档)/iu.test(title);
+}
+const projectKey = value => value.normalize('NFKC').toLowerCase().replace(/多(?:个)?[\s-]*(?:agents?|智能体)|multi[\s-]*agents?/gu,'多agent').replace(/[\s_·‐‑–—-]+/gu,'');
+function mentionsProject(value,label) {
+  const q=projectKey(value), name=projectKey(label);
+  if(!name)return false;
+  for(let i=q.indexOf(name);i!==-1;i=q.indexOf(name,i+name.length)){
+    if(!(/[a-z\d]$/.test(name)&&/[a-z\d]/.test(q[i+name.length]||'')) &&
+       !(/^[a-z\d]/.test(name)&&/[a-z\d]/.test(q[i-1]||'')))return true;
+  }
+  return false;
+}
+// An unqualified introduction can use the best grounded project. A supplied
+// name is a constraint, including when the only shared word is "Agent".
+function requestedProject(q) {
+  const match=/(?:介绍|聊聊|讲讲|说说|谈谈|讲解|讲一下|讲一讲|关于)(?:一下|下)?\s*([^，,。！？?；;]{0,60}?)项目/u.exec(q);
+  if(!match){
+    const possessive=/(?:介绍|讲讲|说说)(?:一下|下)?(?:你们?|我|本人)的\s*([^，,。？！?]{2,50}?(?:agent|rag|系统|平台|助手))[？?。！!\s]*$/iu.exec(q);
+    return possessive?.[1].trim();
+  }
+  return match[1].replace(/^(?:(?:我|你|您)们?|自己|本人|的|简历|上|中|里|最近|最有代表性|一个|一下|这个|那个|该|刚才|之前|参与过?|负责过?|做过?|主要|\s)+/u,'').trim();
+}
+function projectLabels(name) {
+  const primary=name.split(/[（(｜|]/u,1)[0].trim();
+  const english=/^[a-z][a-z\d]*(?:[ -]+[a-z][a-z\d]*)*/iu.exec(primary)?.[0].trim();
+  return [primary, english, ...Array.from(name.matchAll(/[（(]([^（）()]{2,45})[）)]/gu),m=>m[1].replace(/^(?:又称|简称|别名)[：:\s]*/u,''))]
+    .filter(label=>label&&label!==name&&!/^(?:agent|rag|ai|项目|系统)$/iu.test(label));
+}
+function projectSectionsIn(doc,isResume) {
+  const heading=/(?:^|(?<=[\r\n。；;，,]))[ \t#*]*(?:第\s*[一二两三四五六七八九十\d]+\s*(?:个|项|段)?项目|项目\s*[一二两三四五六七八九十\d]+|项目名称|项目名|项目经历|代表项目|项目)[ \t]*(?:[：:、.．｜|]|叫做|叫|是|为)[ \t]*([^\r\n，,。；;｜|]{1,100})/gmu;
+  const headings=Array.from(doc.text.matchAll(heading),m=>({start:m.index,name:m[1].trim()}));
+  const explicitStarts=new Set(headings.map(h=>h.start));
+  // Rich-text exports also leave project names on their own line under 项目经历.
+  let inProjects=false;
+  for(const line of doc.text.matchAll(/[^\r\n]+/gu)){
+    const title=line[0].trim().replace(/^[#*\s]+|[*\s]+$/gu,'');
+    if(/^(?:项目经历|项目经验|个人项目|代表项目)[：:]?$/.test(title)){inProjects=true;continue;}
+    if(/^(?:教育|工作|实习)(?:背景|经历)|^(?:专业技能|证书|自我评价|联系方式)/u.test(title)){inProjects=false;continue;}
+    if(explicitStarts.has(line.index))continue;
+    if(!inProjects&&!/^\s*#{1,6}\s/u.test(line[0]))continue;
+    const label=title.replace(/^(?:[（(]?[一二三四五六七八九十\d]+[）).、．]\s*|[-•]\s*)/u,'').split(/[：:｜|]/u,1)[0].trim();
+    if(label.length<2||label.length>80||/[。；，,]|负责|参与|建议|技术栈|职责|描述|背景|效果|成果|工具链/u.test(label)||
+      /^(?:项目|系统|业务|团队|个人)(?:目标|概述|介绍|难点|亮点|特点|实现|架构|功能|内容|时间|周期|规模|角色|简介|经验|经历)$/u.test(label))continue;
+    if(projectDocumentTitle.test(label)||/^[a-z][a-z\d -]*(?:[（(].+?[）)])?$/iu.test(label))headings.push({name:label,start:line.index});
+  }
+  if(isResume&&!headings.length){
+    const narrative=/(?:^|(?<=[。；;，,\n]))[ \t]*(?:(?:此外|还|另|也)|我|本人|主要|曾经|曾)*(?:参与|负责|做|开发|维护)(?:了|过|的)?(?:一个|一项)?[ \t]*([^，,。：:；;\r\n]{2,48}?)(?:[ \t]*(项目))?(?=[，,。；;\r\n]|$)/gu;
+    for(const m of doc.text.matchAll(narrative)){
+      const name=m[1].trim();
+      if((m[2]||projectDocumentTitle.test(name)||/^[A-Z][\w -]+$/u.test(name))&&!/使用|采用|以及|和|技术栈|调用/u.test(name))headings.push({name,start:m.index});
+    }
+  }
+  headings.sort((a,b)=>a.start-b.start);
+  return headings.map((h,i)=>{
+    const boundary=doc.text.slice(h.start,headings[i+1]?.start).search(/\r?\n\s*(?:教育背景|教育经历|工作经历|专业技能|联系方式|自我评价|邮箱|电话|手机号)(?:[：:\s]|$)/u);
+    return {...h,doc,end:boundary>=0?h.start+boundary:(headings[i+1]?.start??doc.text.length)};
+  });
+}
+function buildProjectCatalog(documents,enabled,read){
+  const cards=documents.filter(d=>d.type==='card'),resumes=documents.filter(d=>d.type==='resume');
+  // A document can be explicitly named without its title becoming a project choice.
+  const projectDocs=documents.filter(d=>!d.type&&isProjectDocument(d.title));
+  const sections=[...resumes,...projectDocs]
+    .flatMap(doc=>projectSectionsIn(read(doc),doc.type==='resume').map(s=>({...s,isResume:doc.type==='resume'})));
+  const catalog=new Map();
+  function register(name,aliases,weight,body=''){
+    const entry=catalog.get(name)??{name,aliases:projectLabels(name),weight:0,description:''};
+    entry.aliases.push(...aliases);
+    entry.weight+=weight;
+    entry.description+=' '+body;
+    catalog.set(name,entry);
+  }
+  function evidenceWeight(body){
+    return Number(/目标|场景|用于|用来|面向/u.test(body))+Number(/负责|职责|参与|承担/u.test(body))+Number(/交付|验收|结果|实现/u.test(body));
+  }
+  for(const card of cards)register(card.name,card.aliases,6+evidenceWeight(card.header),card.header);
+  for(const row of enabled)if(row.conditions.project)register(row.conditions.project,[],2);
+  function existingName(label){
+    const extra=projectLabels(label);
+    const same=[...catalog.values()].filter(p=>[p.name,...p.aliases].some(n=>projectKey(n)===projectKey(label))||
+      extra.some(a=>projectKey(a)===projectKey(p.name)));
+    return same.length===1?same[0].name:label;
+  }
+  for(const s of sections){
+    s.project=existingName(s.name);
+    const body=s.doc.text.slice(s.start,Math.min(s.end,s.start+1200));
+    register(s.project,[s.name,...projectLabels(s.name)],(s.isResume?5:2)+evidenceWeight(body),body);
+  }
+  const documentProjects=new Map();
+  const sectionDocuments=new Set(sections.map(s=>s.doc.id));
+  for(const doc of projectDocs.filter(d=>!sectionDocuments.has(d.id))){
+    const title=doc.title;
+    const label=projectFileName(title)||title.replace(/[\s_·｜|-]*(?:项目)?(?:开发文档|说明文档|技术方案|项目介绍|项目说明|项目文档|设计文档)$/u,'').trim()||title;
+    const name=existingName(label);
+    documentProjects.set(title,name);
+    register(name,[title],1,doc.header);
+  }
+  const projects=[...catalog.values()].sort((a,b)=>b.weight-a.weight);
+  const names=projects.map(p=>p.name);
+  return {cards,resumes,sections,projects,names,documentProjects,sectionDocuments};
+}
 function isPlainIntroduction(value) {
   const core=/自我介绍|(?:介绍(?:一下|下)?|讲讲|说说)(?:你|您)?自己/u.exec(value);
   if(!core)return false;
@@ -142,7 +251,7 @@ function questionOrdinals(value) {
   return /(?:简历|履历)(?:上|里|中|的|列在|排在)*(?:首项|(?:最上面|首位|开头)(?:的)?(?:那[个项]|这[个项])?项目|首个项目|头一个项目)/u.test(value)?[{number:1}]:[];
 }
 function documentRole(title,sourceName,header) {
-  if (exampleTitle.test(title)) return {};
+  if (exampleTitle.test(title)||coachingTitle.test(title)) return {};
   if (/^(?:已确认自我介绍(?:口述稿)?|自我介绍(?:口述稿)?[（(]已确认[）)])$/.test(title)) return {type:'script'};
   if (/^(?:已确认个人摘要|个人摘要[（(]已确认[）)])$/.test(title)) return {type:'summary'};
   const card=cardTitle.exec(title);
@@ -167,19 +276,11 @@ function newTopicQuestion(text,projectNames) {
   const dropped=change[1]||change[2];
   if(!dropped||/项目|个人经历|这个话题|上一题|刚才的/u.test(dropped)||projectNames.some(name=>dropped.includes(name)))return change[3];
 }
-function projectScope(question, previous, configured, names, titles, confirmed, cards=[], resolveOrdinal) {
+function projectScope(question, previous, configured, names, titles, confirmed, cards, resolveOrdinal, descriptorProjects) {
   const known=[...new Set([...names,...titles])];
-  const contains = (q,name) => {
-    for(let i=q.indexOf(name);i!==-1;i=q.indexOf(name,i+name.length)){
-      // "Atlas" is not a mention inside "AtlasPro".
-      if(!(/[a-zA-Z0-9_]$/.test(name)&&/[a-zA-Z0-9_]/.test(q[i+name.length]||'')) &&
-         !(/^[a-zA-Z0-9_]/.test(name)&&/[a-zA-Z0-9_]/.test(q[i-1]||''))) return true;
-    }
-    return false;
-  };
   const aliases=new Map();
   for(const card of cards)aliases.set(card.name,[...(aliases.get(card.name)||[]),...card.aliases]);
-  const namedIn = (q,candidates) => candidates.filter(name => contains(q,name) || aliases.get(name)?.some(alias=>contains(q,alias)));
+  const namedIn = (q,candidates) => candidates.filter(name => mentionsProject(q,name) || aliases.get(name)?.some(alias=>mentionsProject(q,alias)));
   const ambiguous = choices=>({needsProjectClarification:true,projectChoices:choices,projectExplicit:false});
   const scope = (project,explicit=false)=>({...(project?{resolvedProject:project}:{}),needsProjectClarification:false,projectExplicit:explicit});
   if(names.includes(confirmed))return scope(confirmed,true);
@@ -194,7 +295,9 @@ function projectScope(question, previous, configured, names, titles, confirmed, 
   }
   const original=question;question=projectUtterance(original,previous.some(q=>/项目/.test(q)));
   const isCorrection=original!==question;
-  const projectMentions=namedIn(question,names);
+  const requested=requestedProject(question);
+  const exactNames=requested?names.filter(n=>[n,...(aliases.get(n)||[])].some(label=>projectKey(label)===projectKey(requested))):[];
+  const projectMentions=exactNames.length?exactNames:namedIn(question,names);
   const ordinals=questionOrdinals(question);
   if(ordinals.length){
     const result=resolveOrdinal(ordinals);
@@ -207,11 +310,19 @@ function projectScope(question, previous, configured, names, titles, confirmed, 
   const mentions=projectMentions.length?projectMentions:namedIn(question,titles);
   if(mentions.length===1)return scope(mentions[0],true);
   if(isCorrection && (/项目/.test(original)||namedIn(original,names).length))return ambiguous(names);
-  if(anotherProject.test(question)&&names.length)return ambiguous(names);
+  const recent=previous.length?namedIn(previous.at(-1),names):[];
+  if(anotherProject.test(question)&&names.length){
+    const alternatives=names.filter(name=>!recent.includes(name)&&name!==configured);
+    return alternatives.length?scope(alternatives[0]):ambiguous([]);
+  }
   // A new, unrecognised project name must not silently reuse the preceding project's facts.
   function unknownProject(q){
-    const named=/(?:介绍|讲讲|说说|关于|你在|您在|我问的是|换到|改问)(?:一下)?[「“]?([\p{L}\p{N}·_-]{1,35})项目/u.exec(q);
-    return named && !/^(?:你们?|您|本人|自己|简历|上|中|里|的|这个|那个|该|刚才|之前|负责|参与|做过|做的|做)+$/u.test(named[1]);
+    return !!requestedProject(q);
+  }
+  if(requested!==undefined){
+    const candidates=requested?descriptorProjects(requested):names;
+    const best=candidates.find(name=>recent.includes(name)) || (candidates.includes(configured)?configured:candidates[0]);
+    return best?scope(best):ambiguous([]);
   }
   if(unknownProject(question))return ambiguous(names);
   // A named subject before the candidate ("某工具在你手里…") cannot be
@@ -240,8 +351,7 @@ function projectScope(question, previous, configured, names, titles, confirmed, 
       }
     }
     if(contextualFollowup.test(question)&&!isProjectFollowup(question))return scope(configured);
-    if(!configured && names.length>1)return ambiguous(names);
-    if(!configured && names.length===1)return scope(names[0]);
+    if(!configured && names.length)return scope(names[0]);
   }
   return scope(configured);
 }
@@ -384,10 +494,10 @@ function openStore(dbPath) {
   // Keep tokens for just the active profile revision. Above the cache budget,
   // score additional passages as usual without retaining their tokens.
   const lexicalCache = new Map();
-  let cachedProfile, cachedRevision, cachedCharacters = 0;
+  let cachedProfile, cachedRevision, cachedProjectCatalog, cachedCharacters = 0;
   function clearLexicalCache() {
     lexicalCache.clear();
-    cachedProfile = cachedRevision = undefined;
+    cachedProfile = cachedRevision = cachedProjectCatalog = undefined;
     cachedCharacters = 0;
   }
   function cachedTerms(item,wholeWords) {
@@ -436,7 +546,7 @@ function openStore(dbPath) {
   }
   function publicDoc(row) { return { id: row.id, profileId: row.profile_id, title: row.title, text: row.text, format: row.format, sourceName: row.source_name, hash: row.hash, revision: row.revision }; }
   function remove(table, profileId, recordId) { profile(profileId); existing(table, profileId, recordId); return transaction(() => { db.prepare(`DELETE FROM ${table} WHERE id=? AND profile_id=?`).run(recordId, profileId); if (table !== 'history') bump(profileId); return true; }); }
-  const reviews = require('./review.cjs').openReviews(db);
+  const reviews = require('./review.cjs').openReviews(db, dbPath);
   const api = {
     reviews,
     listProfiles: () => db.prepare('SELECT id,name,revision AS knowledgeRevision FROM profiles ORDER BY rowid').all(),
@@ -448,7 +558,7 @@ function openStore(dbPath) {
     },
     deleteProfile(profileId) {
       profile(profileId);
-      reviews.checkRemoval(profileId);
+      reviews.removeProfileFiles(profileId);
       db.prepare('DELETE FROM profiles WHERE id=?').run(profileId);
       if (cachedProfile === profileId) clearLexicalCache();
       return true;
@@ -536,11 +646,9 @@ function openStore(dbPath) {
         cachedRevision = p.revision;
       }
       const enabled = api.listQA(profileId).filter(row=>row.enabled);
-      const documents = db.prepare('SELECT id,title,source_name,substr(text,1,200) AS header FROM documents WHERE profile_id=?').all(profileId)
-        .map(doc=>({id:doc.id,title:doc.title,...documentRole(doc.title,doc.source_name,doc.header)}));
-      const cards=documents.filter(d=>d.type==='card');
-      const resumes=documents.filter(d=>d.type==='resume');
-      const titles = [...new Set(documents.filter(d=>!d.type && !/项目卡|个人摘要|自我介绍口述稿/.test(d.title)).map(d=>d.title))]
+      const documents = db.prepare('SELECT id,title,source_name,substr(text,1,200) AS header FROM documents WHERE profile_id=? ORDER BY rowid DESC').all(profileId)
+        .map(doc=>({id:doc.id,title:doc.title,header:doc.header,...documentRole(doc.title,doc.source_name,doc.header)}));
+      const titles = [...new Set(documents.filter(d=>!d.type && !/项目卡|个人摘要|自我介绍口述稿/.test(d.title)&&!exampleTitle.test(d.title)&&!coachingTitle.test(d.title)).map(d=>d.title))]
         .filter(title=>title.length>=2&&!/^(?:个人)?(?:简历|资料|笔记|介绍|综合笔记|项目汇总|项目经历|自我介绍)$/u.test(title));
       const read=doc=>publicDoc(existing('documents',profileId,doc.id));
       function excerpt(doc,start=0,end=doc.text.length){
@@ -548,9 +656,8 @@ function openStore(dbPath) {
         return {sourceId:doc.id,sourceRevision:doc.revision,title:doc.title,kind:'document',
           location:{sourceName:doc.sourceName,start,end,unit:'UTF-16'},text:doc.text.slice(start,end),scoreKind:'personal_source'};
       }
-      // A document can be explicitly named without its title becoming a project choice.
-      const names=[...new Set([...cards.map(c=>c.name),...enabled.map(q=>q.conditions.project).filter(Boolean),...titles.filter(t=>/(?:项目|系统|平台|助手|引擎|中台|工作台)$/u.test(t)&&!/(?:题库|面试题|教程|笔记|练习|知识点)/u.test(t))])];
-      const projectNames=[...names,...cards.flatMap(card=>card.aliases),...(selected.project?[selected.project]:[])];
+      const {cards,resumes,sections,projects,names,documentProjects,sectionDocuments}=cachedProjectCatalog??=buildProjectCatalog(documents,enabled,read);
+      const projectNames=[...names,...projects.flatMap(p=>p.aliases),...(selected.project?[selected.project]:[])];
       const topicQuestion=newTopicQuestion(question,projectNames);
       if(topicQuestion){
         question=topicQuestion;
@@ -564,7 +671,14 @@ function openStore(dbPath) {
       }
       const normalized=key(question),queryTerms=terms(question);
       const request=correctedQuestion(question).replace(/\s+/g,'');
-      const advice=isPersonalAdvice(request);
+      const asksMethod=/怎么|如何|怎样|会做什么|会说什么/u.test(request);
+      const scenario=asksMethod && /客户|业务方|需求方|甲方|产品经理|利益相关|业务对接/u.test(request) &&
+        /对接|认同|反馈|满意|预期|沟通|协调|说服|原型|演示|demo|意见|不接受|不同意/iu.test(request);
+      const generalSituation=asksMethod&&(scenario||/如果|假设|假如|一旦|遇到|碰到|面对/u.test(request)) &&
+        !/你们当时|上次你|实际做了|你当时|亲身经历|(?:你的|你们的?|这个|该)项目/u.test(request)&&
+        !(previous.length&&contextualFollowup.test(request))&&
+        !projectNames.some(name=>mentionsProject(question,name));
+      const advice=isPersonalAdvice(request)||generalSituation;
       const plainIntro=isPlainIntroduction(request);
       const intro=!advice&&!skipIntroduction.test(request)&&(plainIntro||backgroundQuestion.test(request));
       const personalTerms=/[你您]|本人|期望|何时|多久|职业规划|何时到岗|离职原因|上(?:一)?[家份]|前雇主|前东家|原单位|(?:以前|之前)(?:的?公司|工作)|^(?:能否|能不能|是否愿意|是否接受).{0,6}出差/u.test(request);
@@ -588,16 +702,24 @@ function openStore(dbPath) {
         }
         return {needsProjectClarification:true,projectChoices:[...new Set((matching.length?matching.map(c=>c.name):names))],projectExplicit:false};
       }
-      const scope=intro||isExperience||advice?{}:projectScope(normalize(question),previous.map(normalize),selected.project,names,titles,options.confirmedProject,cards,resolveOrdinal);
+      const descriptorProjects=label=>{
+        const descriptor=projectKey(label);
+        if(!/^(?:多agent|rag|智能体|agent)$/iu.test(descriptor))return [];
+        return projects.filter(p=>[p.name,...p.aliases,...p.description.split(/[。；;\n]/u)]
+          .some(part=>!/(?:没有|未|不)(?:使用|采用|接入|涉及|做|用)|建议|计划|备选/u.test(part)&&mentionsProject(part,descriptor))).map(p=>p.name);
+      };
+      const scope=intro||isExperience||advice?{}:projectScope(normalize(question),previous.map(normalize),selected.project,names,titles,options.confirmedProject,projects,resolveOrdinal,descriptorProjects);
       const isPersonalProject=scope.needsProjectClarification || names.includes(scope.resolvedProject) || resumeItem || isProjectFollowup(request);
       const personalIntent=intro?'introduction':isExperience?'experience':!advice&&isPersonalProject?'project':undefined;
-      const base={knowledgeRevision:p.revision,needsProjectClarification:false,...scope,...(topicQuestion?{topicChanged:true,topicQuestion}:{}),...(personalIntent?{personalIntent}:{}),...(plainIntro?{plainIntroduction:true}:{})};
-      if(scope.needsProjectClarification)return {...base,decision:'none',items:[],reasons:['未能确定唯一项目，请先明确项目']};
+      const base={knowledgeRevision:p.revision,needsProjectClarification:false,...scope,...(advice?{generalAdvice:true}:{}),...(scenario&&generalSituation?{businessScenario:true}:{}),...(topicQuestion?{topicChanged:true,topicQuestion}:{}),...(personalIntent?{personalIntent}:{}),...(plainIntro?{plainIntroduction:true}:{})};
       const project=scope.resolvedProject;
-      const includeProjectContext=!!project&&(scope.projectExplicit||isProjectFollowup(request)||contextualFollowup.test(question));
+      const includeProjectContext=!!project&&(scope.projectExplicit||requestedProject(question)!==undefined||isProjectFollowup(request)||contextualFollowup.test(question));
       const qa = enabled.filter(row=>(!project||row.conditions.project===project||(!row.conditions.project&&!includeProjectContext)) &&
         Object.entries(row.conditions).every(([k,v])=>k==='project'||v===selected[k]));
-      const direct = qa.filter(row => normalized && JSON.stringify(row.conditions) === JSON.stringify(selected) && [row.question, ...row.aliases].some(q => key(q) === normalized));
+      const applicable=conditions({...selected,...(project?{project}:{})});
+      const exactRows = enabled.filter(row => normalized && !(scope.needsProjectClarification&&row.conditions.project) && [row.question,...row.aliases].some(q=>key(q)===normalized) &&
+        (JSON.stringify(row.conditions)===JSON.stringify(applicable) || (!row.conditions.project&&!selected.project&&JSON.stringify(row.conditions)===JSON.stringify(selected))));
+      const direct=project && exactRows.some(row=>row.conditions.project===project)?exactRows.filter(row=>row.conditions.project===project):exactRows;
       const itemQA = row => ({ sourceId: row.id, sourceRevision: row.revision, kind: 'qa', title: row.question, location: { field: 'answer' }, text: row.answer, question: row.question, conditions: row.conditions });
       const personalResult=(items,reason)=>({...base,decision:items.length?'retrieve':'none',items:items.slice(0,limit),reasons:[reason]});
       const scripts=intro?documents.filter(d=>d.type==='script'):[];
@@ -610,8 +732,9 @@ function openStore(dbPath) {
       if (exactAnswer && direct.every(row => row.answer === exactAnswer.answer)) {
         const reason = direct.length > 1 ? '多条问答的完整题目或确认别名及适用条件匹配，且答案逐字一致' :
           options.spoken === true ? '忽略语音开场词和排版后，题目或确认别名唯一匹配，且适用条件一致' : '完整题目或人工确认别名一致，且适用条件完全一致';
-        return { ...base, decision: 'direct', answer: exactAnswer.answer, items: [{ ...itemQA(exactAnswer), scoreKind: options.spoken === true ? 'spoken_question_and_conditions' : 'exact_question_and_conditions', score: 1 }], reasons: [reason] };
+        return { ...base, needsProjectClarification:false, decision: 'direct', answer: exactAnswer.answer, items: [{ ...itemQA(exactAnswer), scoreKind: options.spoken === true ? 'spoken_question_and_conditions' : 'exact_question_and_conditions', score: 1 }], reasons: [reason] };
       }
+      if(scope.needsProjectClarification)return personalResult([],'项目名称或序号缺少对应的本人证据');
       if(intro){
         const summaries=documents.filter(d=>d.type==='summary');
         const introQA=qa.filter(row=>!row.conditions.project && [row.question,...row.aliases].some(q=>isPlainIntroduction(q.replace(/\s+/g,''))));
@@ -656,17 +779,25 @@ function openStore(dbPath) {
       const projectCards=cards.filter(c=>c.name===project);
       if(projectCards.length>1)return personalResult([],'存在同名项目卡，请核对当前人物的项目资料');
       if(personalIntent==='project'&&!project)return personalResult([],'当前人物没有可确定的项目资料');
+      const projectSections=sections.filter(s=>s.project===project);
+      const projectDocs=documents.filter(d=>project && documentProjects.get(d.title)===project);
       // ponytail: bounded local lexical scan (5 million characters/profile); add indexed retrieval only after measured need.
       // Without a personal request or project scope, search the owner's study
       // notes and general QAs, not biographical documents or scoped project facts.
       const generalQuestion=advice||(!personalIntent&&!project);
       const generalWords=generalQuestion?subjectWords(question):null;
       const candidates = qa.filter(row=>!generalQuestion||!row.conditions.project).map(row => ({ ...itemQA(row), searchable: `${row.question}\n${row.aliases.join('\n')}\n${row.answer}` }));
-      const privateDocs=generalQuestion?new Set(documents.filter(d=>d.type||names.includes(d.title)).map(d=>d.id)):null;
-      for (const row of db.prepare('SELECT d.id,d.revision,d.title,d.source_name,c.start,c.end,c.text FROM documents d JOIN chunks c ON c.document_id=d.id WHERE d.profile_id=? AND (? IS NULL OR d.title=? OR d.id=?)').all(profileId,project??null,project??null,projectCards[0]?.id??null)) {
-        if(privateDocs?.has(row.id))continue;
-        candidates.push({ sourceId: row.id, sourceRevision: row.revision, kind: 'document', title: row.title, location: { sourceName: row.source_name, start: row.start, end: row.end, unit: 'UTF-16' }, text: row.text, searchable: `${row.title}\n${row.text}` });
+      const privateDocs=generalQuestion?new Set(documents.filter(d=>d.type||documentProjects.has(d.title)||names.includes(d.title)).map(d=>d.id)):null;
+      for(const s of projectSections){
+        const item=excerpt(s.doc,s.start,s.end);
+        candidates.push({...item,evidenceType:s.isResume?'简历项目原文':'项目文档',searchable:s.name+' '+item.text});
       }
+      const projectDocIds=[...projectCards,...projectDocs].map(d=>d.id);
+      for (const row of db.prepare('SELECT d.id,d.revision,d.title,d.source_name,c.start,c.end,c.text FROM documents d JOIN chunks c ON c.document_id=d.id WHERE d.profile_id=? AND (? IS NULL OR d.title=? OR d.id IN (SELECT value FROM json_each(?)))').all(profileId,project??null,project??null,JSON.stringify(projectDocIds))) {
+        if(privateDocs?.has(row.id)||sectionDocuments.has(row.id))continue;
+        candidates.push({ sourceId: row.id, sourceRevision: row.revision, kind: 'document', title: row.title, ...(project?{evidenceType:projectCards.some(c=>c.id===row.id)?'本人确认项目卡':'项目文档'}:{}), location: { sourceName: row.source_name, start: row.start, end: row.end, unit: 'UTF-16' }, text: row.text, searchable: `${row.title}\n${row.text}` });
+      }
+      const personalSource=item=>personalIntent==='project'&&['简历项目原文','本人确认项目卡'].includes(item.evidenceType)?1:0;
       const items = candidates.map(item => {
         const wholeWords=generalQuestion && item.kind==='qa';
         const requested=wholeWords?generalWords:queryTerms;
@@ -676,7 +807,7 @@ function openStore(dbPath) {
         const score = requested.size ? overlap / requested.size : 0;
         const { searchable, ...result } = item;
         return { ...result, scoreKind: score ? 'lexical_overlap_not_confidence' : 'project_context_only', score };
-      }).filter(item => item.score > 0 || includeProjectContext).sort((a, b) => b.score - a.score).slice(0, limit);
+      }).filter(item => item.score > 0 || includeProjectContext).sort((a,b)=>personalSource(b)-personalSource(a)||b.score-a.score).slice(0,limit);
       return { ...base, decision: items.length ? 'retrieve' : 'none', items, reasons: [direct.length > 1 ? '存在多个精确命中，需人工消歧，不自动直出' : '未找到题目与适用条件唯一一致的问答；相似度仅用于候选检索'] };
     },
     saveHistory(value, askedAt = Date.now()) {

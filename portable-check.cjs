@@ -155,12 +155,12 @@ async function run({app,win,store,dataPath,tray,trayMenu}){
   const alternatives=projects.map(([project,answer])=>store.saveQA({profileId:profile.id,question,answer,conditions:{project}}));
   if(await evaluate("document.getElementById('followup').checked"))await click('followup');
   await evaluate(`document.getElementById('question').value=${JSON.stringify(question)}`);await click('ask');
-  await wait("document.getElementById('answer-kind').textContent==='待确认项目'");
-  assert.equal(store.listHistory(profile.id).length,1,'Clarification alone must not save an answer');
-  assert.equal(await evaluate("document.querySelectorAll('#project-choices button').length"),2);
-  const selected=alternatives[1],project=projects[1][0];
-  await evaluate(`(()=>{const b=[...document.querySelectorAll('#project-choices button')].find(b=>b.textContent.includes(${JSON.stringify(project)}));if(!b?.checkVisibility()||b.disabled)throw Error('Project choice inaccessible');b.click()})()`);
-  await wait(`document.getElementById('answer-kind').textContent==='回答完成'&&document.getElementById('answer').textContent===${JSON.stringify(selected.answer)}`);
+  await wait("document.getElementById('answer-kind').textContent==='回答完成'");
+  const spoken=await evaluate("document.getElementById('answer').textContent");
+  const selected=alternatives.find(item=>item.answer===spoken);
+  assert.ok(selected,'An applicable saved answer must appear without asking the student to choose');
+  const project=selected.conditions.project;
+  assert.equal(await evaluate("document.getElementById('project-choices').checkVisibility()"),false);
   assert.equal(await evaluate(`[...document.querySelectorAll('#question-list button')].filter(b=>b.textContent.includes(${JSON.stringify(question)})).length`),1,'Resolving the project must reuse the question');
   assert.equal(await evaluate("document.querySelectorAll('#question-list button').length"),2);
   const history=store.listHistory(profile.id),matching=history.filter(row=>row.question===question);
@@ -197,7 +197,8 @@ async function run({app,win,store,dataPath,tray,trayMenu}){
     checkedSources.push(row.citations[0].sourceId);
   }
   await evaluate("document.getElementById('question').value='请你自我介绍一下'");await click('ask');
-  await wait("document.getElementById('answer-project').textContent.includes('个人资料待补') && document.getElementById('answer-kind').textContent==='回答完成'");
+  await wait("document.getElementById('answer-kind').textContent==='回答完成' && document.getElementById('answer-question').textContent==='请你自我介绍一下'");
+  assert.ok((await evaluate("document.getElementById('answer').textContent")).length>20);
   assert.equal(store.listHistory(profile.id)[0].citations.length,0);
   await click('leave-meeting');
   await click('end-confirm');
@@ -227,7 +228,9 @@ async function runSubmissionCheck({app,win,store,dataPath,settings}){
  const http=require('node:http');
  const outputArg=process.argv.find(arg=>arg.startsWith('--self-test-output='));
  const output=outputArg?path.resolve(outputArg.slice('--self-test-output='.length)):path.join(__dirname,'artifacts','submission-ui-check.json');
- const evaluate=code=>win.webContents.executeJavaScript(code,true),sleep=ms=>new Promise(r=>setTimeout(r,ms));
+ const evaluate=code=>win.webContents.executeJavaScript(code,true).catch(error=>{
+   throw Error('Submission UI failed at '+code.slice(0,240)+': '+error.message);
+ }),sleep=ms=>new Promise(r=>setTimeout(r,ms));
  const originalSecrets=settings.secrets;let requests=0,lastPrompt,earlierResponse;
  const packet=content=>'data: '+JSON.stringify({choices:[{delta:{content}}]})+'\n\n';
  const server=http.createServer(async(req,res)=>{
@@ -290,9 +293,11 @@ async function runSubmissionCheck({app,win,store,dataPath,settings}){
   await click('ask');await completed(5,'manual');assert.equal(history()[0].submission.segments,undefined);
   checks.push('System and microphone transcript buttons are distinct from subsequent input-box submissions');
   const question='那你具体负责哪一块？';for(const project of ['项目甲','项目乙'])store.saveQA({profileId,question,answer:'合成职责：'+project,conditions:{project}});
-  transcript('clarify',question);await clickTranscript(question);await wait("document.getElementById('answer-kind').textContent==='待确认项目'");assert.equal(history().length,5);
-  await evaluate("document.querySelector('#project-choices button').click()");await completed(6,'transcript-click');assert.equal(history()[0].submission.segments[0].segmentId,'clarify');
-  checks.push('Project clarification keeps the original submission source and fragments');
+  transcript('clarify',question);await clickTranscript(question);await completed(6,'transcript-click');
+  assert.equal(history()[0].submission.segments[0].segmentId,'clarify');
+  assert.match(history()[0].answer,/^合成职责：项目[甲乙]$/u);
+  assert.equal(history()[0].citations.length,1);
+  checks.push('A project answer arrives without selection and retains its original transcript and matching source');
   const dataUrl='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jW9sAAAAASUVORK5CYII=';
   win.webContents.send('capture:result',{dataUrl});await wait("document.querySelectorAll('#images img').length===1");await evaluate("document.getElementById('question').value='图片来源校验题'");await click('ask');await completed(7,'image');assert.equal(requests,1);
   assert.equal(await evaluate("document.getElementById('answer-source').textContent"),'图片');assert.ok(!JSON.stringify(history()[0]).includes('base64'));
@@ -448,7 +453,8 @@ async function runSubmissionCheck({app,win,store,dataPath,settings}){
   win.webContents.send('asr:status',{sessionId:captureId,generation:1,source:'system',state:'error',message:'模拟断线'});
   await wait("document.getElementById('type-instead').checkVisibility()");
   await click('type-instead');await wait('document.body.dataset.sessionState==="running"');
-  await evaluate("document.getElementById('question').value='为什么需要混合检索'");await click('ask');
+  const publicQuestion=require('./common-bank.cjs').entries.find(entry=>entry.id===22).question;
+  await evaluate("document.getElementById('question').value="+JSON.stringify(publicQuestion));await click('ask');
   await wait("document.getElementById('answer-kind').textContent==='回答完成'&&document.getElementById('answer-project').textContent.includes('公共题库快答')");
   assert.equal(store.listHistory(other)[0].submission.kind,'manual');
   checks.push('Interrupted speech can switch to typed answers in the same session and save the local public answer');

@@ -77,14 +77,25 @@ exports.run = async ({app, win, store, settings}) => {
   checks.push('甲乙交错，乙先完成。按题回看和固定正常，历史按请求分别保存，后续关联上文按甲乙提交顺序。');
 
   await click('clear-context');
+  const citationQuestion='为什么需要混合检索';
+  await submit(citationQuestion);finish(await stream(citationQuestion),'这是错误的来源声明，参考资料[99]。');
+  const fallback=await wait(()=>history().find(row=>row.question===citationQuestion),'source-backed replacement');
+  assert.equal(fallback.answerRoute,'本地资料参考');
+  assert.deepEqual(fallback.citations.map(item=>item.sourceId),['common:22']);
+  assert.ok(fallback.answer.includes(fallback.citations[0].text));
+  assert.doesNotMatch(fallback.answer,/错误的来源|\[99\]/u);
+  await answer(fallback.answer,'回答完成');
+  checks.push('模型引用不存在的资料时，当前答案和历史自动替换为有原文依据的参考回答。');
+
+  await click('clear-context');
   const clarify='那你具体负责哪一块？',projects=['仓储项目','客服项目'];
   for(const project of projects)store.saveQA({profileId:owner,question:clarify,answer:project+'合成职责。',conditions:{project}});
-  await submit(clarify);await wait(async()=>await text('answer-kind')==='待确认项目','project choices');
+  await submit(clarify);await wait(()=>history().some(row=>row.question===clarify),'automatic project answer');
+  const chosen=history().find(row=>row.question===clarify);
+  assert.ok(projects.includes(chosen.conditions.project));assert.equal(chosen.answer,chosen.conditions.project+'合成职责。');
   const other='合成并行手动问题';await submit(other);const independent=await stream(other);send(independent,'并行草稿。');
   await answer('并行草稿。','回答中');await select(clarify);
-  await js(`Array.from(${get('project-choices')}.children).find(b=>b.textContent===${q(projects[1])}).click()`);
-  await answer('客服项目合成职责。','回答完成');assert.equal((await titles()).filter(title=>title===clarify).length,1);
-  assert.equal(history().find(row=>row.question===clarify).conditions.project,projects[1]);
+  await answer(chosen.answer,'回答完成');assert.equal((await titles()).filter(title=>title===clarify).length,1);
   assert.equal(independent.res.destroyed,false);
   await click('answer-latest');await answer('并行草稿。','回答中');
 
@@ -95,7 +106,7 @@ exports.run = async ({app, win, store, settings}) => {
   await wait(()=>stoppable.res.destroyed,'selected stream closes');late(extraEvent);
   assert.equal(independent.res.destroyed,false);assert.equal(history().some(row=>row.question===extra),false);
   await select(other);finish(independent,'并行尾段。');await answer('并行草稿。并行尾段。','回答完成');
-  checks.push('从旧题回看确认项目，重用原题。停止只影响选中的一题，部分输出保留，迟到片段被丢弃。');
+  checks.push('项目自动选定后可回看原题。停止只影响选中的一题，部分输出保留，迟到片段被丢弃。');
 
   const ending='合成场次取消题';await submit(ending);const endStream=await stream(ending);await click('answer-latest');
   send(endStream,'本场最后一段。');await answer('本场最后一段。','回答中');

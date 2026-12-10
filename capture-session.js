@@ -113,11 +113,12 @@ export class CaptureSession {
     this.onStatus({ state: this.state, sessionId: this.sessionId, generation: this.generation,
       sources: structuredClone(this.sources), message });
   }
-  async start({ system = true, mic = false, keepAvailable = false } = {}) {
+  async start({ system = true, mic = false, keepAvailable = false, rawMic = false } = {}) {
     if (this._pending || !['idle', 'ended', 'error'].includes(this.state)) throw new Error('请先结束当前采集');
     if (!system && !mic) throw new Error('请至少选择一种声音来源');
     this.options = { system: !!system, mic: !!mic };
     this.allowPartial = keepAvailable && system && mic;
+    this.processMic = !rawMic;
     this.sessionId = crypto.randomUUID();
     this.generation = 0;
     return this._startGeneration();
@@ -174,7 +175,8 @@ export class CaptureSession {
     const stream = source === 'system'
       ? await navigator.mediaDevices.getDisplayMedia({ video: true, audio: true })
       : await navigator.mediaDevices.getUserMedia({ video: false, audio: {
-          sampleRate: 16000, channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true
+          sampleRate: 16000, channelCount: 1, echoCancellation: this.processMic,
+          noiseSuppression: this.processMic, autoGainControl: this.processMic
         } });
     if (epoch !== this._epoch) { stream.getTracks().forEach(track => track.stop()); return; }
     const resource = { source, stream, listeners: [] };
@@ -195,7 +197,7 @@ export class CaptureSession {
         this.state = 'error';
         this.sources[source] = { state: 'device-lost', firstFrame: false, level: 0 };
         this._release();
-        this._status('音频设备已断开或共享已停止，请重新开始');
+        this._status('音频设备已断开或共享已停止，请检查设备与权限。');
       };
       track.addEventListener('ended', ended);
       resource.listeners.push([track, ended]);

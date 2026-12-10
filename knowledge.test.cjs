@@ -127,21 +127,21 @@ test('actual employment conditions use only matching personal statements; placeh
   store.saveDocument({profileId:b,title:'已确认个人摘要',text:'期望薪资：面议。\n离职原因：合成岗位迁址。'});
   for(const q of ['你跳槽的原因呢？','你的期望薪资是多少？']){
     const result=ask(a,q);
-    assert.equal(result.personalIntent,'experience');assert.equal(result.route,'个人资料待补');assert.deepEqual(result.items,[]);
+    assert.equal(result.personalIntent,'experience');assert.equal(result.route,'模型参考说法');assert.deepEqual(result.items,[]);
   }
   const combined=ask(a,'你的薪酬预期和到岗时间？');
   assert.equal(combined.decision,'retrieve');assert.deepEqual(combined.items.map(i=>i.sourceId),[summary.id]);
   const [i]=combined.items;
   assert.equal(i.text,'到岗时间：交接结束后一周');assert.equal(i.text,summary.text.slice(i.location.start,i.location.end));
   assert.equal(ask(b,'你期望的薪酬是多少？').items[0].text,'期望薪资：面议');
-  assert.equal(ask(b,'你上一份工作的月薪是多少？').route,'个人资料待补');
-  assert.equal(ask(b,'你何时离职？').route,'个人资料待补');
+  assert.equal(ask(b,'你上一份工作的月薪是多少？').route,'模型参考说法');
+  assert.equal(ask(b,'你何时离职？').route,'模型参考说法');
   const teaching=ask(a,'面试中如何回答离职原因？');assert.equal(teaching.personalIntent,undefined);
   assert.ok(!teaching.items.some(item=>item.sourceId===summary.id));
   const exact=store.saveQA({profileId:a,question:'你的期望薪资是多少？',answer:'我希望先确认工作范围再协商。'});
   assert.equal(ask(a,exact.question).answer,exact.answer);
   store.saveDocument({...summary,text:'到岗时间：\n到岗时间如何确定？\n到岗时间：未填写。\n同组成员的到岗时间：周四。'});
-  assert.equal(ask(a,'你何时到岗？').route,'个人资料待补');
+  assert.equal(ask(a,'你何时到岗？').route,'模型参考说法');
 });
 test('unknown named implementations cannot inherit the only project; metrics keep the right project without providing a numeric answer',t=>{
   const {store,a,b}=setup(t),{chooseAnswer}=require('./common-bank.cjs');
@@ -149,10 +149,10 @@ test('unknown named implementations cannot inherit the only project; metrics kee
   store.saveDocument({profileId:b,title:doc.title,text:'准确率94%，仅属于乙。'});
   const ask=(q,previousQuestions=[])=>chooseAnswer(q,store.search(a,q,{previousQuestions}));
   for(const q of ['请说说麦田仓库在你手里开发了哪一段？','你在麦田仓库主要编写了哪个服务？','麦田仓库你亲自写了哪些功能？']){
-    const result=ask(q,['说说竹影单据。']);assert.equal(result.needsProjectClarification,true,q);
-    assert.deepEqual(result.items,[]);assert.deepEqual(result.projectChoices,['竹影单据']);
+    const result=ask(q,['说说竹影单据。']);assert.equal(result.needsProjectClarification,false,q);
+    assert.deepEqual(result.items,[]);assert.equal(result.route,'模型参考说法');
   }
-  assert.equal(ask('那你主要负责什么？',['介绍竹影单据。','说说麦田仓库项目。']).needsProjectClarification,true);
+  assert.equal(ask('那你主要负责什么？',['介绍竹影单据。','说说麦田仓库项目。']).route,'模型参考说法');
   const metric=ask('那准确率提高了多少？',['介绍一下竹影单据。']);
   assert.equal(metric.decision,'retrieve');assert.deepEqual(metric.items.map(i=>i.sourceId),[doc.id]);
   assert.equal(metric.answer,undefined);assert.ok(metric.items[0].text.includes('未测准确率'));
@@ -191,9 +191,12 @@ test('project follow-ups use only the last uninterrupted named project, not anot
   const run=(previousQuestions,q=ask,extra={})=>store.search(a,q,{previousQuestions,...extra});
   const hit=run(['请介绍青岚检索。','技术难点是什么？']);
   assert.equal(hit.resolvedProject,'青岚检索');assert.equal(hit.needsProjectClarification,false);
-  assert.equal(hit.decision,'retrieve');assert.deepEqual(hit.items.map(x=>x.conditions.project),['青岚检索']);
+  assert.equal(hit.decision,'direct');assert.deepEqual(hit.items.map(x=>x.conditions.project),['青岚检索']);
   assert.ok(hit.items.every(x=>!x.text.includes(b)));
-  for(const previous of [[],['介绍青岚检索。','Python 字典如何扩容？'],['比较青岚检索和星桥客服。'],['介绍青岚检索。','讲讲另一个项目。']]){
+  const automatic=run([]);
+  assert.equal(automatic.decision,'direct');assert.equal(automatic.items.length,1);
+  assert.equal(automatic.resolvedProject,automatic.items[0].conditions.project);
+  for(const previous of [['介绍青岚检索。','Python 字典如何扩容？'],['比较青岚检索和星桥客服。'],['介绍青岚检索。','讲讲另一个项目。']]){
     const ambiguous=run(previous);assert.equal(ambiguous.needsProjectClarification,true);assert.deepEqual(ambiguous.items,[]);
   }
   const switched=run(['介绍青岚检索。'],'说说星桥客服中你具体负责哪一块？',{conditions:{project:'青岚检索'}});
@@ -220,9 +223,9 @@ test('confirmed clarification selects an owned project even in the original ambi
   store.saveDocument({profileId:a,title:'Python列表',text:'列表可以追加元素'});
   store.saveDocument({profileId:a,title:'面试题库',text:'如何回答面试题'});
   const q='那另外一个项目你负责哪一块？';
-  assert.deepEqual(store.search(a,q).projectChoices.sort(),['星桥客服','青岚检索'].sort());
+  const automatic=store.search(a,q);assert.ok(['星桥客服','青岚检索'].includes(automatic.resolvedProject));
   for(const bad of ['Python列表','其他人物项目','未知项目']){
-    assert.equal(store.search(a,q,{confirmedProject:bad}).needsProjectClarification,true);
+    assert.equal(store.search(a,q,{confirmedProject:bad}).resolvedProject,automatic.resolvedProject);
   }
   for(const original of [q,'青岚检索和星桥客服，你负责哪一块？']){
     const result=store.search(a,original,{confirmedProject:'星桥客服',conditions:{project:'青岚检索'}});
@@ -532,12 +535,12 @@ test('employment facts match the requested field only; a missing personal claim 
   const ask=(who,q)=>chooseAnswer(q,store.search(who,q));
   const summary=store.saveDocument({profileId:b,title:'已确认个人摘要',text:'原单位：合成乙工坊。上一份工作税后到手收入：九千元。出差意愿：只接受短期出差。带队人数：三人。'});
   for(const [n,q] of questions.entries()){
-    const missing=ask(a,q);assert.equal(missing.route,'个人资料待补',q);assert.deepEqual(missing.items,[]);
+    const missing=ask(a,q);assert.equal(missing.route,'模型参考说法',q);assert.deepEqual(missing.items,[]);
     const matched=ask(b,q);assert.deepEqual(matched.items.map(i=>i.sourceId),[summary.id],q);
     assert.equal(matched.items[0].text,summary.text.split('。')[n],q);
   }
   const single=store.saveDocument({profileId:a,title:'已确认个人摘要',text:'原单位：待核实。出差意愿：仅接受短期出差。'});
-  assert.equal(ask(a,questions[0]).route,'个人资料待补');
+  assert.equal(ask(a,questions[0]).route,'模型参考说法');
   const compound=ask(a,'你之前在哪家公司工作，能否接受外地出差？');
   assert.deepEqual(compound.items.map(i=>i.sourceId),[single.id]);
   assert.equal(compound.items[0].text,'出差意愿：仅接受短期出差');
@@ -545,7 +548,7 @@ test('employment facts match the requested field only; a missing personal claim 
     const result=ask(b,q);assert.equal(result.personalIntent,undefined,q);assert.ok(!result.items.some(i=>i.sourceId===summary.id));
   }
   for(const q of ['你们实测的首字延迟最后是几毫秒？','你们的 P95 是多少？','项目已经上线了吧，你本人把 P95 降到了多少毫秒？']){
-    const result=ask(a,q);assert.equal(result.route,'个人资料待补',q);assert.deepEqual(result.items,[]);
+    const result=ask(a,q);assert.equal(result.route,'模型参考说法',q);assert.deepEqual(result.items,[]);
   }
 });
 

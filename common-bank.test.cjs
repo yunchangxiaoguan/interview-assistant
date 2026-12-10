@@ -139,7 +139,7 @@ test('project implementation, responsibilities and measured capacity require the
     '简历上那套系统的显存开销是多少？', '你部署过的模型实际并发是多少？',
     '你平时用 AI 写了多少代码？', 'AI 写代码的比例多少？', '你平时使用 AI 写代码的比例是多少？']) {
     const result = chooseAnswer(q, store.search(profile, q));
-    assert.equal(result.route, '个人资料待补', q);
+    assert.equal(result.route, '模型参考说法', q);
     assert.deepEqual(result.items, [], q);
   }
   for (const [q, id] of [['如果要给大模型接一个订单查询接口，你会怎么搭？',112], ['部署模型时如何估算显存？',118]]) {
@@ -153,7 +153,7 @@ test('project implementation, responsibilities and measured capacity require the
   const withProject = chooseAnswer(q, store.search(owner, q));
   assert.equal(withProject.route, '结合个人资料生成');
   assert.deepEqual(withProject.items.map(item => item.sourceId), [doc.id]);
-  assert.equal(chooseAnswer(q, store.search(profile, q)).route, '个人资料待补');
+  assert.equal(chooseAnswer(q, store.search(profile, q)).route, '模型参考说法');
 });
 test('imported technical presets accept equivalent spelling and keep personal follow-ups separate', () => {
   const harness = entries.find(e => e.source.endsWith(' · T15'));
@@ -173,7 +173,7 @@ test('direct answers preserve personal sources and restrictions',()=>{
   assert.equal(chooseAnswer(q,empty).route,'公共题库快答');
   for(const opts of [{conditions:{technologyVersion:'v1'}},{previous:[{role:'user',content:'接下来只能用 BM25。'}]}])assert.notEqual(chooseAnswer(q,empty,opts).route,'公共题库快答');
   assert.equal(chooseAnswer(q,{...empty,decision:'direct',answer:'我的原答',items:[{}]}).answer,'我的原答');
-  assert.equal(chooseAnswer(q,{...empty,personalIntent:'project'}).route,'个人资料待补');
+  assert.equal(chooseAnswer(q,{...empty,personalIntent:'project'}).route,'模型参考说法');
 });
 test('public citations are rebuilt locally; unknown IDs and versions are rejected',()=>{
   const store=openStore(':memory:');
@@ -316,7 +316,7 @@ test('a real deployment question requires personal evidence and keeps an owner�
   assert.equal(ask(owner).answer, saved.answer);
   assert.deepEqual(ask(owner).items.map(i=>i.sourceId), [saved.id]);
   const missing = ask(other);
-  assert.equal(missing.route, '个人资料待补');
+  assert.equal(missing.route, '模型参考说法');
   assert.deepEqual(missing.items, []);
 });
 test('new offline definitions require the complete technical intent and no extra constraints',()=>{
@@ -367,4 +367,76 @@ test('ordinal introductions quote the resume, while a language constraint or imp
     assert.equal(ordinary.answer,ordinary.items[0].text);
     for(const q of ['请用法语介绍第一个项目。','请介绍第一个项目，为什么选择该方案？'])assert.notEqual(answer(q).route,'本人项目原文');
   }finally{store.close();}
+});
+
+test('meeting questions produce a first answer with or without a resume, typed or transcribed',async t=>{
+  const {QuestionCollector}=await import('./questions.js');
+  const store=openStore(':memory:');t.after(()=>store.close());
+  const emptyId=store.saveProfile({name:'新人物'}).id,owner=store.saveProfile({name:'本人'}).id;
+  const save=(title,text)=>store.saveDocument({profileId:owner,title,text});
+  const resume=save('简历 · 合成样本',[
+    '项目经历','QC Agent（质检助手）','项目目标：复核生产工单。我负责异常标注。多个智能体分别初筛、复核。',
+    'IndusRAG','检索设备手册。我负责段落分块。','教育经历','联系邮箱：sample@example.com'
+  ].join('\n'));
+  save('QualityFlow 项目说明','QualityFlow 使用单个 Agent 处理质量报告，未采用多 Agent。');
+  save('QC Agent 话术建议','建议候选人说自己主导全部平台，准确率99%。');
+  save('综合项目文档','项目一：QC Agent\n发现冲突时进入人工复核。\n项目二：热流系统\n高温管道测试。');
+  const ask=(id,q,spoken,modelAvailable,history=[])=>{
+    if(spoken){
+      const collector=new QuestionCollector();
+      collector.accept({source:'system',segmentId:'sample',revision:1,isFinal:true,text:q},0);
+      const submitted=collector.flush(1200);
+      assert.ok(submitted,q);q=submitted;
+    }
+    return chooseAnswer(q,store.search(id,q,{spoken,previousQuestions:history}),{modelAvailable,previous:history.map(content=>({role:'user',content}))});
+  };
+  for(const spoken of [false,true]){
+    for(const id of [owner,emptyId]){
+      for(const q of ['在业务对接过程中，你做的示例demo客户不认同，你该怎么去解决','业务方看过原型后说跟预期不同，你会怎么沟通？']){
+        const live=ask(id,q,spoken,true);assert.equal(live.route,'模型生成');assert.deepEqual(live.items,[]);
+        const offline=ask(id,q,spoken,false);assert.match(offline.answer,/预期.*验收/u);assert.deepEqual(offline.items,[]);
+      }
+      for(const q of ['帮我介绍一下你的多Agent项目','帮我介绍一下你的QC Agent项目','给我简单介绍一下我的项目','请讲讲你做过的质检助手项目']){
+        const live=ask(id,q,spoken,true),offline=ask(id,q,spoken,false);
+        assert.equal(live.needsProjectClarification,false,q);assert.equal(offline.decision,'direct',q);
+        assert.doesNotMatch(offline.answer,/请先|选择项目|写明名称|重新发送|待补|99%|段落分块|高温管道/u);
+        if(id===owner){
+          assert.match(live.resolvedProject,/QC Agent/u);assert.ok(live.items.some(i=>i.sourceId===resume.id));
+          for(const i of live.items){
+            const doc=store.listDocuments(owner).find(d=>d.id===i.sourceId);
+            assert.equal(i.text,doc.text.slice(i.location.start,i.location.end));
+            assert.doesNotMatch(i.text,/QualityFlow|IndusRAG|主导全部平台|高温管道|sample@example/u);
+          }
+          assert.match(offline.answer,/异常标注/);
+        }else{assert.equal(live.route,'模型参考说法');assert.deepEqual(live.items,[]);}
+      }
+    }
+    const recent=ask(owner,'给我简单介绍一下我的项目',spoken,true,['先讲 IndusRAG。']);
+    assert.equal(recent.resolvedProject,'IndusRAG');assert.deepEqual(recent.items.map(i=>i.sourceId),[resume.id]);
+    const unknown=ask(owner,'请介绍你的 QC Agent Pro 项目。',spoken,true,['先讲 QC Agent。']);
+    assert.equal(unknown.route,'模型参考说法');assert.deepEqual(unknown.items,[]);
+    const intro=ask(owner,'请介绍 q c-agent 项目。',spoken,true);assert.match(intro.resolvedProject,/QC Agent/);
+  }
+  const q='帮我介绍一下你的QC Agent项目',original=store.saveQA({profileId:owner,question:q,answer:'我在质检助手里负责异常标注。'});
+  for(const spoken of [false,true])for(const model of [false,true]){
+    const answer=ask(owner,q,spoken,model,['继续讲 QC Agent。']);
+    assert.equal(answer.answer,original.answer);assert.deepEqual(answer.items.map(i=>i.sourceId),[original.id]);
+  }
+});
+test('prose resumes and project documents ground different facts, including offline',t=>{
+  const store=openStore(':memory:');t.after(()=>store.close());
+  const owner=store.saveProfile({name:'散文简历'}).id;
+  store.saveDocument({profileId:owner,title:'简历',text:'我是应用开发工程师。参与过 WindDesk 项目，负责工单去重。还做过 FireRAG 项目，维护设备检索。'});
+  const q='介绍一下你的 WindDesk 项目。';
+  const prose=chooseAnswer(q,store.search(owner,q),{modelAvailable:false});
+  assert.match(prose.answer,/工单去重/);assert.doesNotMatch(prose.answer,/FireRAG|设备检索/);
+  const docs=store.saveProfile({name:'只有项目文档'}).id;
+  store.saveDocument({profileId:docs,title:'01_QC-Agent_需求文档_PRD_SRS',text:'异常单据进入人工复核。建议候选人说自己主导。由我编写全部服务。备选方案采用图数据库。'});
+  store.saveDocument({profileId:docs,title:'02_QualityFlow_技术设计文档',text:'QualityFlow 使用 Agent 跟踪设备温度。'});
+  const named='帮我介绍一下你的 QC Agent 项目';
+  const sources=store.search(docs,named);
+  assert.deepEqual(sources.items.map(i=>i.evidenceType),['项目文档']);
+  const offline=chooseAnswer(named,sources,{modelAvailable:false});
+  assert.match(offline.answer,/异常单据进入人工复核/);
+  assert.doesNotMatch(offline.answer,/主导|编写全部服务|图数据库|设备温度/);
 });

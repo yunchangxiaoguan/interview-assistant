@@ -1,7 +1,7 @@
 'use strict';
 const fs = require('node:fs');
 const path = require('node:path');
-const { randomUUID } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const { Readable } = require('node:stream');
 const { pipeline } = require('node:stream/promises');
 const JSZip = require('jszip');
@@ -42,7 +42,19 @@ async function writeQuestionExport(destination, refs) {
   } finally { await fs.promises.rm(tmp,{force:true}); }
 }
 
-function openReviews(db) {
+function fileDigest(file) {
+  const stat = fs.lstatSync(file,{throwIfNoEntry:false});
+  if (!stat?.isFile()) return null;
+  const fd = fs.openSync(file,'r'), hash = createHash('sha256'), buffer = Buffer.allocUnsafe(65536);
+  try {
+    let count;
+    while ((count = fs.readSync(fd,buffer,0,buffer.length,null))) hash.update(buffer.subarray(0,count));
+    return hash.digest('hex');
+  } finally { fs.closeSync(fd); }
+}
+
+function openReviews(db, dbPath) {
+  const root = dbPath && dbPath !== ':memory:' ? path.join(path.dirname(path.resolve(dbPath)),'原始录音') : null;
   db.exec(`
     CREATE TABLE IF NOT EXISTS review_session (
       id TEXT PRIMARY KEY, owner TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE,
@@ -62,6 +74,13 @@ function openReviews(db) {
       session TEXT NOT NULL REFERENCES review_session(id) ON DELETE CASCADE, ms INTEGER NOT NULL, text TEXT NOT NULL
     );
     CREATE INDEX IF NOT EXISTS review_event_session ON review_event(session);
+    CREATE TABLE IF NOT EXISTS review_wav (
+      session TEXT NOT NULL REFERENCES review_session(id) ON DELETE CASCADE,
+      source TEXT NOT NULL, name TEXT NOT NULL, digest TEXT NOT NULL, PRIMARY KEY(session,source)
+    );
+    CREATE TABLE IF NOT EXISTS review_wav_pending (
+      session TEXT PRIMARY KEY REFERENCES review_session(id) ON DELETE CASCADE
+    );
   `);
   const insertAudio = db.prepare('INSERT INTO review_audio VALUES(?,?,?,?)');
   const insertEvent = db.prepare('INSERT INTO review_event VALUES(?,?,?)');
@@ -98,11 +117,85 @@ function openReviews(db) {
     return {started:row.started,duration:durationFor(row,tracks),interrupted:row.duration===null || !!row.interrupted,
       selected:JSON.parse(row.sources),tracks:tracks.map(t=>t.source),lines:readLines.all(id),events:readEvents.all(id)};
   }
-  function flush(source) {
-    const part = active.buffers.get(source);
-    if (!part) return;
-    insertAudio.run(active.id, source, part.start, Buffer.concat(part.frames));
-    active.buffers.delete(source);
+  const trackChunks = (id,source)=>db.prepare('SELECT sample,pcm FROM review_audio WHERE session=? AND source=? ORDER BY sample').iterate(id,source);
+  const savedWav = db.prepare('SELECT * FROM review_wav WHERE session=? AND source=?');
+  function recordingDir(row, create) {
+    const key = createHash('sha256').update(JSON.stringify([row.owner,row.id])).digest('hex');
+    const dir = path.join(root,key);
+    for (const part of [root,dir]) {
+      if (create) fs.mkdirSync(part,{recursive:true});
+      const stat = fs.lstatSync(part,{throwIfNoEntry:false});
+      if (!stat) return null;
+      if (!stat.isDirectory()) throw Error('原始录音目录不可用，请检查本机文件夹。');
+    }
+    return dir;
+  }
+  function savedFile(dir, saved) {
+    if (!saved) return null;
+    if (!/^(?:系统声音|我的麦克风)(?:-[0-9a-f-]{36})?\.wav$/.test(saved.name)) throw Error('录音文件名无效');
+    return path.join(dir,saved.name);
+  }
+  function cleanStage(file,saved) {
+    if (saved.digest.startsWith('pending:')) fs.rmSync(file+'.partial',{force:true});
+  }
+  function originalFiles(owner,id) {
+    const row = session(owner,id);
+    if (active?.id === id) throw Error('请等待本场录制结束');
+    const tracks = readTracks(id);
+    if (!root || !tracks.length) return [];
+    const samples = durationFor(row,tracks)*samplesPerMs;
+    const dir = recordingDir(row,true);
+    return tracks.map(({source})=>{
+      const saved = savedWav.get(id,source), previous = savedFile(dir,saved);
+      const register = db.prepare('INSERT OR REPLACE INTO review_wav VALUES(?,?,?,?)');
+      if (previous) {
+        cleanStage(previous,saved);
+        const digest = saved.digest.replace(/^pending:/,'');
+        if (fileDigest(previous)===digest) {
+          if (saved.digest!==digest) register.run(id,source,saved.name,digest);
+          return previous;
+        }
+      }
+      let name = trackNames[source]+'.wav';
+      if ([name,name+'.partial'].some(entry=>fs.lstatSync(path.join(dir,entry),{throwIfNoEntry:false}))) {
+        name = trackNames[source]+'-'+randomUUID()+'.wav';
+      }
+      const file = path.join(dir,name), tmp = file+'.partial', hash = createHash('sha256');
+      register.run(id,source,name,'pending:');
+      const fd = fs.openSync(tmp,'wx');
+      let digest;
+      try {
+        try {
+          for (const part of wav(trackChunks(id,source),samples)) {
+            fs.writeFileSync(fd,part);
+            hash.update(part);
+          }
+          fs.fsyncSync(fd);
+        } finally { fs.closeSync(fd); }
+        digest = hash.digest('hex');
+        register.run(id,source,name,'pending:'+digest);
+        try { fs.linkSync(tmp,file); }
+        catch (e) {
+          if (!['ENOTSUP','EPERM','ENOSYS','EINVAL'].includes(e.code)) throw e;
+          fs.copyFileSync(tmp,file,fs.constants.COPYFILE_EXCL);
+        }
+      } finally { fs.rmSync(tmp,{force:true}); }
+      register.run(id,source,name,digest);
+      return file;
+    });
+  }
+  function removeFiles(row) {
+    if (!root || !db.prepare('SELECT 1 FROM review_wav WHERE session=? LIMIT 1').get(row.id)) return;
+    const dir = recordingDir(row,false);
+    if (!dir) return;
+    for (const source of sources) {
+      const saved = savedWav.get(row.id,source), file = savedFile(dir,saved);
+      if (file) {
+        cleanStage(file,saved);
+        if (fileDigest(file)===saved.digest.replace(/^pending:/,'')) fs.unlinkSync(file);
+      }
+    }
+    if (!fs.readdirSync(dir).length) fs.rmdirSync(dir);
   }
   function closeQuiet(source) {
     const span=active.quiet.get(source);
@@ -116,10 +209,19 @@ function openReviews(db) {
     if (!active || active.id !== id) return;
     const state = active;
     try {
-      for (const source of state.sources) { flush(source); closeQuiet(source); }
+      for (const source of state.sources) closeQuiet(source);
+      if (root) db.prepare('INSERT OR IGNORE INTO review_wav_pending VALUES(?)').run(id);
       db.prepare('UPDATE review_session SET duration=?, interrupted=? WHERE id=?')
         .run(Math.ceil(Math.max(state.lastMs, validTime(ms) ? ms : 0)), Number(interrupted), id);
     } finally { active = null; }
+    // A failed WAV write leaves the committed PCM available for a later retry.
+    const tracks = readTracks(id).map(t=>t.source);
+    try {
+      const files = originalFiles(state.owner,id);
+      db.prepare('DELETE FROM review_wav_pending WHERE session=?').run(id);
+      return {tracks,files};
+    }
+    catch { return {tracks,files:[],fileError:true}; }
   }
   return {
     begin({profileId, sessionId, selected}) {
@@ -127,13 +229,13 @@ function openReviews(db) {
           !Array.isArray(selected) || !selected.length || selected.length > 2 || selected.some(s=>!sources.includes(s))) throw Error('录制场次或音源无效');
       db.prepare('INSERT INTO review_session(id,owner,started,sources) VALUES(?,?,?,?)')
         .run(sessionId,profileId,Date.now(),JSON.stringify(selected));
-      active = {id:sessionId,sources:selected,buffers:new Map(),ends:new Map(),quiet:new Map(),lastMs:0};
+      active = {id:sessionId,owner:profileId,sources:selected,ends:new Map(),quiet:new Map(),lastMs:0};
     },
     accept(v) {
       if (!active || !v || v.sessionId !== active.id || !validTime(v.ms)) return;
       const ms = Math.round(v.ms);
       if (v.kind === 'event' && typeof v.text === 'string' && v.text.length <= 500) {
-        for (const source of active.sources) { flush(source); closeQuiet(source); }
+        for (const source of active.sources) closeQuiet(source);
         insertEvent.run(active.id,ms,v.text);
       } else if (!active.sources.includes(v.source)) return;
       else if (v.kind === 'text' && typeof v.segment === 'string' && v.segment.length <= 180 &&
@@ -147,23 +249,36 @@ function openReviews(db) {
         if (start + pcm.length / 2 > maxMs * 16) throw Error('录音超过 WAV 文件容量');
         if (start !== end || !v.quiet) closeQuiet(v.source);
         if (v.quiet) active.quiet.set(v.source,{start:active.quiet.get(v.source)?.start ?? start/16,end:(start+pcm.length/2)/16});
-        let part = active.buffers.get(v.source);
-        if (part && start !== end) { flush(v.source); part = null; }
-        if (!part) { part = {start, frames:[]}; active.buffers.set(v.source,part); }
-        part.frames.push(pcm);
+        insertAudio.run(active.id,v.source,start,pcm);
         active.ends.set(v.source,start+pcm.length/2);
         active.lastMs = Math.max(active.lastMs,(start+pcm.length/2)/16);
-        if (part.frames.length >= 10) flush(v.source);
       } else return;
       active.lastMs = Math.max(ms,active.lastMs);
     },
     finish,
-    checkRemoval(owner) {
-      if (db.prepare('SELECT id FROM review_session WHERE owner=?').all(owner).some(row=>active?.id===row.id || exporting.has(row.id))) throw Error('请等待录制或导出结束后再删除人物');
+    originalFiles,
+    recoverInterrupted() {
+      // Called once by the single-instance app after opening its database.
+      const rows = db.prepare(`SELECT * FROM review_session WHERE duration IS NULL
+        OR id IN (SELECT session FROM review_wav_pending)
+        OR id IN (SELECT session FROM review_wav WHERE digest LIKE 'pending:%')`).all();
+      for (const row of rows) {
+        try {
+          originalFiles(row.owner,row.id);
+          if (row.duration===null) db.prepare('UPDATE review_session SET duration=?,interrupted=1 WHERE id=?')
+            .run(durationFor(row,readTracks(row.id)),row.id);
+          db.prepare('DELETE FROM review_wav_pending WHERE session=?').run(row.id);
+        } catch { /* The history action retries after a storage or permission failure. */ }
+      }
+    },
+    removeProfileFiles(owner) {
+      const rows = db.prepare('SELECT id,owner FROM review_session WHERE owner=?').all(owner);
+      if (rows.some(row=>active?.id===row.id || exporting.has(row.id))) throw Error('请等待录制或导出结束后再删除人物');
+      for (const row of rows) removeFiles(row);
     },
     interrupt() { if (active) finish(active.id,active.lastMs,true); },
     list(owner) {
-      return db.prepare('SELECT id,started,duration,interrupted FROM review_session WHERE owner=? ORDER BY started DESC').all(owner);
+      return db.prepare('SELECT id,started,duration,(duration IS NULL OR interrupted) AS interrupted FROM review_session WHERE owner=? ORDER BY started DESC').all(owner);
     },
     detail,
     clip(owner,id,source,ms) {
@@ -183,8 +298,9 @@ function openReviews(db) {
       return bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength);
     },
     remove(owner,id) {
-      session(owner,id);
+      const row = session(owner,id);
       if (exporting.has(id) || active?.id === id) throw Error('请等待本场录制或导出结束');
+      removeFiles(row);
       db.prepare('DELETE FROM review_session WHERE owner=? AND id=?').run(owner,id);
     },
     async export(owner,id,destination,history) {
@@ -196,8 +312,7 @@ function openReviews(db) {
         const zip = new JSZip();
         const data = detail(owner,id);
         for (const source of data.tracks) {
-          const chunks = db.prepare('SELECT sample,pcm FROM review_audio WHERE session=? AND source=? ORDER BY sample');
-          zip.file(source+'.wav', Readable.from(wav(chunks.iterate(id,source),data.duration*samplesPerMs)));
+          zip.file(source+'.wav', Readable.from(wav(trackChunks(id,source),data.duration*samplesPerMs)));
         }
         data.refs = history.filter(h=>h.sessionId===id && h.profileId===owner).reverse()
           .map(h=>({question:h.question,answer:h.answer}));
@@ -233,4 +348,4 @@ function* wav(chunks, samples) {
   }
   yield* pad(bytes);
 }
-module.exports = {openReviews,writeQuestionExport};
+module.exports = {openReviews,writeQuestionExport,wav};

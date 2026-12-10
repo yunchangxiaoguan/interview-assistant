@@ -5,6 +5,32 @@ const { EventEmitter } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
 const { createASR, resolveASRURL, ASR_MODELS, DEFAULT_ASR_MODEL, validateASRModel } = require('./asr.cjs');
 const { decodePCM16Wav, normalize } = require('./asr-live-check.cjs');
+const { recognizeDialectSentence } = require('./asr.cjs');
+
+test('one-shot dialect recognition sends only the selected PCM as WAV to the Beijing workspace',async()=>{
+  const args={apiKey:'synthetic',url:'https://ws-test.cn-beijing.maas.aliyuncs.com/compatible-mode/v1',
+    pcm:Uint8Array.of(0,128,0,64),signal:new AbortController().signal};
+  const response=await recognizeDialectSentence({...args,fetchFn:async(url,options)=>{
+    assert.equal(url,'https://ws-test.cn-beijing.maas.aliyuncs.com/api/v1/services/aigc/multimodal-generation/generation');
+    assert.equal(options.redirect,'error');assert.equal(options.credentials,'omit');
+    const body=JSON.parse(options.body);
+    assert.equal(body.model,'qwen-audio-3.1-asr-flash');
+    assert.deepEqual(body.parameters,{format:'wav',sample_rate:'16000',keep_dialect:true});
+    const data=body.input.messages[0].content[0].input_audio.data;
+    assert.match(data,/^data:audio\/wav;base64,/);
+    const decoded=decodePCM16Wav(Buffer.from(data.split(',')[1],'base64'));
+    assert.equal(decoded.sampleRate,16000);assert.deepEqual([...decoded.channelsData[0]],[-1,0.5]);
+    return Response.json({output:{text:' 咋个做？ '}});
+  }});
+  assert.equal(response,'咋个做？');
+  for(const [overrides,error] of [[{apiKey:''},/密钥/],[{url:'https://example.com'},/官方域名/],
+    [{pcm:new Uint8Array(3)},/完整句子/],[{pcm:new Uint8Array(90*32000+2)},/90 秒/],
+    [{fetchFn:async()=>new Response('',{status:403})},/模型权限/],
+    [{fetchFn:async()=>Response.json({output:{}})},/未返回/],
+    [{fetchFn:async()=>{throw Error('private-test');}},/网络/]]){
+    await assert.rejects(recognizeDialectSentence({...args,...overrides}),error);
+  }
+});
 
 test('synthetic WAV decoding and explicit text normalization', () => {
   const wav = Buffer.alloc(50);

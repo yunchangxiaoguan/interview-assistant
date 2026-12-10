@@ -165,4 +165,4 @@ if (require.main === module) {
     }
   })().catch(() => { console.log('SYNTHETIC_TEST_FAILED'); process.exitCode = 1; });
 }
-module.exports = { decodePCM16Wav, normalize };
+module.exports = { decodePCM16Wav, normalize, syntheticFixture };

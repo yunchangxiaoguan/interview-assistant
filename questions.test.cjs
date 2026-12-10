@@ -2,6 +2,19 @@ const test = require('node:test'), assert = require('node:assert/strict'), fs = 
 const modulePromise = import('data:text/javascript;base64,' + fs.readFileSync(require.resolve('./questions.js')).toString('base64'));
 const segment = (id, text, extra = {}) => ({ segmentId: id, source: 'system', isFinal: true, revision: 1, text, ...extra });
 
+test('project requests submit without a question mark; microphone asides remain editable', async () => {
+  const {QuestionCollector, isMicrophoneStatement} = await modulePromise;
+  for (const text of ['帮我介绍一下你的多Agent项目。', '请帮我介绍一下你的QC Agent项目。', '给我简单介绍一下我的项目。']) {
+    const collector = new QuestionCollector({now:()=>0});
+    collector.accept(segment('project',text));
+    assert.equal(collector.flush(1000),text);
+    assert.equal(isMicrophoneStatement(text),false);
+  }
+  assert.equal(isMicrophoneStatement('我刚才说错了。'),true);
+  assert.equal(isMicrophoneStatement('我可以问个问题吗？'),false);
+  assert.equal(isMicrophoneStatement('我做的是质检。讲讲你怎么验证。'),false);
+});
+
 test('multi-segment conditions survive a non-question flush', async () => {
   const { QuestionCollector } = await modulePromise;
   const q = new QuestionCollector({ now: () => 0 });

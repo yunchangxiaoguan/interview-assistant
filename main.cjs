@@ -9,7 +9,7 @@ const { installCapturePermissions } = require('./capture-main.cjs');
 const { openStore, submissionInput, validateFirstSentenceMs } = require('./knowledge.cjs');
 const { openSettings } = require('./settings.cjs');
 const { streamAnswer, buildMessages, buildRecognitionMessages, hasSourceContradiction } = require('./providers.cjs');
-const { chooseAnswer, entries: commonQuestions } = require('./common-bank.cjs');
+const { chooseAnswer, offlineAnswer, entries: commonQuestions } = require('./common-bank.cjs');
 
 const selfTest = process.argv.includes('--self-test') || process.argv.includes('--integrated-check') || process.argv.includes('--vision-check');
 app.setName('Interview Assistant Local');
@@ -28,7 +28,7 @@ function stopAnswer(requestId) {
   current.controller.abort();
   send('answer:event',{requestId,profileId:current.profileId,sessionId:current.sessionId,status:'cancelled'});
 }
-function stopASR() { ++asrEpoch; asrSession=null; for (const asr of recognizers.values()) asr.stop(); recognizers.clear(); }
+function stopASR() { ++asrEpoch; asrSession?.dialect?.abort(); asrSession=null; for (const asr of recognizers.values()) asr.stop(); recognizers.clear(); }
 function handle(channel, fn) {
   ipcMain.handle(channel, async (event, value) => {
     if (!trusted(event)) throw new Error('拒绝来自其他窗口的请求');
@@ -36,7 +36,7 @@ function handle(channel, fn) {
     catch (error) { return { ok:false, error:error.message || '操作失败' }; }
   });
 }
-function routeQuestion(value, { lookup, spoken }) {
+function routeQuestion(value, { lookup, spoken, modelAvailable }) {
   if (!value || typeof value.question !== 'string') throw new Error('请输入有效的问题');
   const question = value.question.trim(), profileId=value.profileId;
   if (!question || question.length > 8000) throw new Error('请输入有效的问题（最多8000字）');
@@ -50,17 +50,18 @@ function routeQuestion(value, { lookup, spoken }) {
     previousQuestions:lookup?previous.filter(p=>p.role==='user'&&p.content.length<=8000).slice(-3).map(p=>p.content):[]});
   const scoped=lookup&&retrieved.resolvedProject;
   const topicQuestion=lookup&&retrieved.topicQuestion||question;
-  const resetConversation=!validContext||!!(lookup&&retrieved.topicChanged)||!!(scoped&&previous.length&&value.context?.project!==scoped);
+  const dropProject=lookup&&(retrieved.topicChanged||retrieved.needsProjectClarification||retrieved.generalAdvice);
+  const resetConversation=!validContext||!!(lookup&&(retrieved.topicChanged||retrieved.needsProjectClarification))||!!(dropProject&&value.context?.project)||!!(scoped&&previous.length&&value.context?.project!==scoped);
   if(resetConversation)previous=[];
   const applicable={...value.conditions};
-  if(lookup&&retrieved.topicChanged)delete applicable.project;
+  if(dropProject)delete applicable.project;
   if(scoped)applicable.project=scoped;
   const uncertainTerm=spoken && ['react','rag','redis'].includes(value.uncertainTerm)?value.uncertainTerm:null;
-  const result=lookup?chooseAnswer(topicQuestion,retrieved,{conditions:applicable,previous,uncertainTerm}):retrieved;
+  const result=lookup?chooseAnswer(topicQuestion,retrieved,{conditions:applicable,previous,uncertainTerm,modelAvailable}):retrieved;
   return {question,topicQuestion,previous,result,scoped,applicable,resetConversation,uncertainTerm};
 }
 function trialAnswer(value) {
-  const {result,scoped,applicable,topicQuestion,resetConversation}=routeQuestion(value,{lookup:true,spoken:false});
+  const {result,scoped,applicable,topicQuestion,resetConversation}=routeQuestion(value,{lookup:true,spoken:false,modelAvailable:settings.get().keyConfigured});
   return {...result,project:scoped||null,conditions:applicable,topicQuestion,resetConversation};
 }
 async function startAnswer(value) {
@@ -80,41 +81,43 @@ async function startAnswer(value) {
   const spoken=(submission?['voice-auto','transcript-click'].includes(submission.kind):value.spoken===true) && !images.length && mode==='answer';
   const lookup=mode==='answer'&&!images.length;
   const controller=new AbortController(), started=performance.now(), askedAt=Date.now();
-  const {question,topicQuestion,previous,result,scoped,applicable,resetConversation,uncertainTerm}=routeQuestion(value,{lookup,spoken});
+  const config=settings.secrets();
+  const {question,topicQuestion,previous,result,scoped,applicable,resetConversation,uncertainTerm}=routeQuestion(value,{lookup,spoken,modelAvailable:!!config.apiKey});
   const routing={topicQuestion,topicChanged:!!(lookup&&result.topicChanged),project:scoped||null,resetConversation,knowledgeRevision:result.knowledgeRevision};
   const current={controller,profileId,sessionId,canTime:spoken && !!submission && !value.confirmedProject};
   activeAnswers.set(requestId,current);
   const valid=()=>activeAnswers.get(requestId)===current && store.listProfiles().some(p=>p.id===profileId && p.knowledgeRevision===result.knowledgeRevision);
   const emit=data=>{if(valid())send('answer:event',{requestId,profileId,sessionId,mode,knowledgeRevision:result.knowledgeRevision,...data});};
   setImmediate(async()=>{
-    let answer='',firstTokenMs=null;
+    let answer='',firstTokenMs=null,completedResult=result;
     try {
       if(!valid())return;
-      if(lookup && result.needsProjectClarification){
-        emit({status:'clarify',...routing,choices:result.projectChoices||[]});
-        return; // No provider call, and no unanswered question written to history.
-      }
       emit({status:'start',citations:mode==='recognize'?[]:result.items,decision:images.length?'image':result.decision,
         route:lookup?result.route:null,...routing});
       if (lookup && result.decision==='direct') {
         answer=result.answer; firstTokenMs=performance.now()-started; emit({status:'append',text:answer,firstTokenMs});
       } else {
-        const config=settings.secrets();
         if (images.length && (!config.visionBaseURL || !config.visionModel || !config.visionKey)) throw new Error('截图已保留在本地内存；请在服务设置中填写支持图像的模型，才会上传识题');
         answer=await streamAnswer({baseURL:images.length?config.visionBaseURL:config.baseURL,model:images.length?config.visionModel:config.model,
           apiKey:images.length?config.visionKey:config.apiKey,signal:controller.signal,
           ...(process.platform==='win32' && {fetchFn:(url,options)=>net.fetch(url,{...options,credentials:'omit'})}),
-          messages:mode==='recognize'?buildRecognitionMessages(images):buildMessages({question:topicQuestion,items:result.items,previous,conditions:applicable,images,uncertainTerm}),
+          messages:mode==='recognize'?buildRecognitionMessages(images):buildMessages({question:topicQuestion,items:result.items,previous,conditions:applicable,images,uncertainTerm,personalIntent:result.personalIntent,businessScenario:result.businessScenario}),
           onText:text=>{firstTokenMs??=performance.now()-started;emit({status:'append',text,firstTokenMs});}});
         if(mode==='answer' && hasSourceContradiction(answer,result.items)){
-          emit({status:'citation-conflict'});
-          return;
+          const fallback=lookup && result.items.length && offlineAnswer(topicQuestion,result);
+          if(!fallback?.items?.length){
+            emit({status:'citation-conflict'});
+            return;
+          }
+          answer=fallback.answer;
+          completedResult={...fallback,route:'本地资料参考'};
+          emit({status:'replace',text:answer,route:completedResult.route,citations:completedResult.items});
         }
       }
       if (!valid()) return;
       if(mode==='answer')store.saveHistory({profileId,sessionId,question,answer,requestId,submission,firstSentenceMs:current.firstSentenceMs,
         awaitedProjectChoice:spoken && !!value.confirmedProject,source:images.length?'image':submission?.audioSource||(spoken?'system':'manual'),
-        answerRoute:lookup?result.route:undefined,conditions:applicable,knowledgeRevision:result.knowledgeRevision,citations:result.items.map(item=>({...item,text:item.text.slice(0,10000)}))},askedAt);
+        answerRoute:lookup?completedResult.route:undefined,conditions:applicable,knowledgeRevision:result.knowledgeRevision,citations:completedResult.items.map(item=>({...item,text:item.text.slice(0,10000)}))},askedAt);
       emit({status:'done',elapsedMs:performance.now()-started,firstTokenMs});
     } catch (e) { emit({status:'error',message:controller.signal.aborted?'已取消':e.message}); }
     finally { if(activeAnswers.get(requestId)===current)activeAnswers.delete(requestId); }
@@ -146,6 +149,7 @@ function installTray(){
 async function boot() {
   const dataPath=app.getPath('userData');fs.mkdirSync(dataPath,{recursive:true});
   store=openStore(path.join(dataPath,'knowledge.sqlite'));
+  if(process.platform==='win32')store.reviews.recoverInterrupted();
   if(!store.listProfiles().length)store.saveProfile({name:'我的资料'});
   settings=openSettings(path.join(dataPath,'services.json'),safeStorage);
   const html=path.join(__dirname,'index.html'), preload=path.join(__dirname,'preload.cjs');
@@ -204,10 +208,24 @@ async function boot() {
       send('review:error',{sessionId:v?.sessionId,message:'本场录制写入失败：'+e.message});
     }
   });
-  handle('review:finish',v=>{store.reviews.finish(v.sessionId,v.ms);return true;});
+  handle('review:finish',v=>{
+    const saved = store.reviews.finish(v.sessionId,v.ms);
+    return saved && {tracks:saved.tracks,filesReady:saved.files.length>0,fileError:!!saved.fileError};
+  });
   handle('review:list',owner=>store.reviews.list(owner));
   handle('review:detail',({profileId,sessionId})=>store.reviews.detail(profileId,sessionId));
   handle('review:clip',({profileId,sessionId,source,ms})=>store.reviews.clip(profileId,sessionId,source,ms));
+  handle('review:open-originals',async({profileId,sessionId})=>{
+    let files;
+    try { files = store.reviews.originalFiles(profileId,sessionId); }
+    catch (error) {
+      if (!error.code) throw error;
+      throw Error('无法读取或恢复原始 WAV，请检查磁盘空间和录音目录权限后重试。');
+    }
+    if (!files.length) throw Error('本场未收到可保存的音频。');
+    if (await shell.openPath(path.dirname(files[0]))) throw Error('无法打开本场录音文件夹。');
+    return files.map(file=>path.basename(file));
+  });
   handle('review:delete',v=>{store.reviews.remove(v.profileId,v.sessionId);return true;});
   handle('review:export',async({profileId,sessionId})=>{
     if (!store.reviews.list(profileId).some(s=>s.id===sessionId)) throw Error('未找到当前人物的录制场次');
@@ -272,12 +290,25 @@ async function boot() {
       return {ready:epoch===asrEpoch};
     } catch(e){if(epoch===asrEpoch)stopASR();throw e;}
   });
+  handle('asr:dialect-sentence',async v=>{
+    const current=asrSession;
+    if(process.platform!=='win32'||!current||!recognizers.has('system')||current.sessionId!==v?.sessionId||current.generation!==v.generation)
+      throw new Error('本段系统声音转写未开启');
+    if(current.dialect)throw new Error('已有一句正在口音重听');
+    const config=settings.secrets();
+    current.dialect=new AbortController();
+    try {
+      return await require('./asr.cjs').recognizeDialectSentence({apiKey:config.asrKey,url:config.asrBaseURL,
+        pcm:v.pcm,signal:current.dialect.signal,fetchFn:(url,options)=>net.fetch(url,options)});
+    } finally {current.dialect=null;}
+  });
   handle('asr:stop',()=>{stopASR();return true;});
   handle('asr:finish',async({sessionId,generation})=>{
     if(!asrSession || asrSession.sessionId!==sessionId || asrSession.generation!==generation){
       send('asr:drained',{sessionId,generation,ok:false});
       return false;
     }
+    asrSession.dialect?.abort();
     asrSession=null;
     const closing=[...recognizers.values()];recognizers.clear();
     const results=await Promise.all(closing.map(asr=>asr.stop({saveFinals:true})));

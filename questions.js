@@ -193,7 +193,7 @@ function spokenForm(text) {
 }
 
 function requestBody(text) {
-  return text.replace(requestLead, '').replace(/[吧吗嘛么？?！!。.…\s]+$/u, '');
+  return text.replace(requestLead, '').replace(/^帮(?:我们|我)/u, '').replace(/[吧吗嘛么？?！!。.…\s]+$/u, '');
 }
 
 function bareSpeechVerb(body) {
@@ -289,6 +289,13 @@ export function isQuestion(text, hasRecentQuestion = false) {
     }
     return false;
   });
+}
+
+export function isMicrophoneStatement(text) {
+  const spoken = withoutChatter(text.trim());
+  if (!spoken) return true;
+  return personalStatement.test(spoken) && !interrogative.test(spoken) &&
+    !/[?？]|[吗么呢嘛][。！!\s]*$/u.test(spoken) && !isQuestion(spoken, true);
 }
 
 function startsIndependentQuestion(text) {

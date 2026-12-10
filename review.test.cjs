@@ -38,7 +38,9 @@ test('录制跨重启导出：双声道时钟、修订、漏提的追问和人�
   line('system',5,'旧文');line('system',5,'修订 </script> 原话',2);line('system',5,'过期',1);
   line('system',30,'第二题');line('system',90,'未提交的第三题');
   store.reviews.accept({sessionId:id,kind:'event',ms:250,text:'录制暂停'});
-  store.reviews.finish(id,1200);
+  const originals=store.reviews.finish(id,1200).files;
+  assert.deepEqual(originals.map(file=>path.basename(file)),['系统声音.wav','我的麦克风.wav']);
+  assert.ok(originals.every(file=>fs.existsSync(file)));
   store.reviews.begin({profileId:other,sessionId:alt,selected:['system']});
   store.reviews.interrupt();store.close();store=openStore(file);
   assert.equal(store.reviews.list(owner).length,1);
@@ -70,6 +72,17 @@ test('录制跨重启导出：双声道时钟、修订、漏提的追问和人�
   assert.deepEqual(json.lines.filter(l=>l.question).map(l=>l.text),['修订 </script> 原话','第二题','未提交的第三题']);
   assert.equal(json.events[0].text,'录制暂停');assert.deepEqual(json.refs,[{question:'第一题',answer:'参考答案'}]);
   const wav=await zip.file('system.wav').async('nodebuffer'), mic=await zip.file('mic.wav').async('nodebuffer');
+  assert.deepEqual(fs.readFileSync(originals[0]),wav);
+  assert.deepEqual(fs.readFileSync(originals[1]),mic);
+  assert.deepEqual(store.reviews.originalFiles(owner,id),originals);
+  assert.throws(()=>store.reviews.originalFiles(other,id),/人物/);
+  assert.deepEqual(store.reviews.originalFiles(other,alt),[]);
+  fs.writeFileSync(originals[0],'保留同名文件');
+  fs.unlinkSync(originals[1]);
+  const restored=store.reviews.originalFiles(owner,id);
+  assert.notEqual(restored[0],originals[0]);
+  assert.deepEqual(fs.readFileSync(restored[0]),wav);
+  assert.deepEqual(fs.readFileSync(restored[1]),mic);
   assert.equal(wav.toString('ascii',0,4),'RIFF');assert.equal(wav.readUInt32LE(24),16000);
   assert.equal(wav.length,44+1200*32);assert.equal(mic.length,wav.length);
   assert.equal(wav.readInt16LE(44),11);assert.equal(wav.readInt16LE(44+32000),42);
@@ -84,7 +97,38 @@ test('录制跨重启导出：双声道时钟、修订、漏提的追问和人�
   assert.deepEqual(Object.keys(empty.files).sort(),['index.html','逐字稿.txt'].sort());
   assert.match(await empty.file('逐字稿.txt').async('string'),/没有已确认的转写/);
   store.reviews.remove(owner,id);assert.deepEqual(store.reviews.list(owner),[]);
+  assert.ok(restored.every(file=>!fs.existsSync(file)));
+  assert.equal(fs.readFileSync(originals[0],'utf8'),'保留同名文件');
   store.deleteProfile(other);assert.deepEqual(store.reviews.list(other),[]);
+});
+
+test('进程未结束场次即退出：仅恢复已收到的原始帧，删除人物清理其 WAV',t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'review-interrupted-'));
+  t.after(()=>fs.rmSync(dir,{recursive:true,force:true}));
+  const file=path.join(dir,'crash.sqlite'),sessionId=randomUUID();
+  let store=openStore(file);
+  const profileId=store.saveProfile({name:'临时测试'}).id;
+  store.close();
+  require('node:child_process').execFileSync(process.execPath,['-e',`
+    const [file,profileId,sessionId]=process.argv.slice(1);
+    const reviews=require('./knowledge.cjs').openStore(file).reviews;
+    reviews.begin({profileId,sessionId,selected:['system','mic']});
+    reviews.accept({sessionId,kind:'pcm',source:'mic',ms:0,data:Int16Array.from([-131,0,47]).buffer});
+    process.exit(0);
+  `,file,profileId,sessionId],{cwd:__dirname,stdio:'pipe'});
+  store=openStore(file);
+  try{
+    store.reviews.recoverInterrupted();
+    const root=path.join(dir,'原始录音');
+    assert.deepEqual(fs.readdirSync(path.join(root,fs.readdirSync(root)[0])),['我的麦克风.wav']);
+    assert.equal(store.reviews.list(profileId)[0].interrupted,1);
+    assert.deepEqual(store.reviews.detail(profileId,sessionId).tracks,['mic']);
+    const files=store.reviews.originalFiles(profileId,sessionId);
+    assert.equal(files.length,1);
+    assert.deepEqual(fs.readFileSync(files[0]).subarray(44,50),Buffer.from(Int16Array.from([-131,0,47]).buffer));
+    store.deleteProfile(profileId);
+    assert.equal(fs.existsSync(files[0]),false);
+  }finally{store.close();}
 });
 
 test('回听从片段中间起播且每次最多读取 30 秒',t=>{
@@ -105,4 +149,22 @@ test('回听从片段中间起播且每次最多读取 30 秒',t=>{
   assert.throws(()=>reviews.clip(profileId,sessionId,'system',65000),/超出/);
   assert.throws(()=>reviews.clip(profileId,sessionId,'system',1.25),/无效/);
   assert.throws(()=>reviews.clip(profileId,sessionId,'mic',0),/没有保存录音/);
+});
+
+test('WAV 目录冲突时保留原文件和 PCM，异常解除后重试只生成实际收到的音轨',t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'review-retry-'));
+  const root=path.join(dir,'原始录音'), file=path.join(dir,'test.sqlite');
+  const store=openStore(file), owner=store.saveProfile({name:'测试人物'}).id;
+  t.after(()=>{store.close();fs.rmSync(dir,{recursive:true,force:true});});
+  fs.writeFileSync(root,'原有文件');
+  const sessionId=randomUUID();
+  store.reviews.begin({profileId:owner,sessionId,selected:['system','mic']});
+  store.reviews.accept({kind:'pcm',source:'system',ms:0,sessionId,data:new Int16Array([0,0,0,0]).buffer});
+  assert.deepEqual(store.reviews.finish(sessionId,1),{files:[],tracks:['system'],fileError:true});
+  assert.equal(fs.readFileSync(root,'utf8'),'原有文件');
+  fs.renameSync(root,path.join(dir,'原有文件'));
+  store.reviews.recoverInterrupted();
+  const names=fs.readdirSync(path.join(root,fs.readdirSync(root)[0]));
+  assert.deepEqual(names,['系统声音.wav']);
+  assert.equal(store.reviews.detail(owner,sessionId).interrupted,false);
 });
