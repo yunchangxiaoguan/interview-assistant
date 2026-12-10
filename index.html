@@ -24,7 +24,7 @@
 <div class="entry-row"><label class="sr-only" for="question">当前问题</label><textarea id="question" rows="1" placeholder="输入或修正问题…"></textarea><button id="ask" class="primary" title="发送并生成回答">发送</button></div>
 <div class="composer-actions"><label><input id="followup" type="checkbox" checked> 关联上文</label><button id="clear-context">新话题</button><button id="answer-cancel">停止生成</button><details class="capture-tools"><summary>截图提问</summary><div><select id="display" aria-label="截图显示器"></select><button id="capture-region">框选截图</button><button id="capture-screen">整屏截图</button><button id="recognize-images" disabled>仅识别题干</button><p class="hint">截图先在本地预览；识别或发送时提交，最多 4 张。</p></div></details></div></div>
 <p id="review-indicator" class="muted" role="status" hidden></p>
-<footer class="meeting-footer"><span class="session-status"><strong id="session-label">未开始</strong><time id="session-clock">00:00</time></span><button class="primary" id="audio-start">开始面试</button><button id="review-now" hidden>导出复盘包</button><button id="audio-end" disabled>结束面试</button><button id="audio-pause" disabled>暂停</button><button id="type-instead" hidden>本场改用打字</button></footer></div>
+<footer class="meeting-footer"><span class="session-status"><strong id="session-label">未开始</strong><time id="session-clock">00:00</time></span><button class="primary" id="audio-start">开始面试</button><button id="recording-now" class="primary" hidden>导出本场录音</button><button id="review-now" hidden>导出复盘包</button><button id="audio-end" disabled>结束面试</button><button id="audio-pause" disabled>暂停</button><button id="type-instead" hidden>本场改用打字</button></footer></div>
 <section class="transcript-card"><div class="section-head"><h2>实时转写</h2><label><input id="auto-question" type="checkbox" checked> 自动提问</label></div><div id="transcripts" class="transcripts"><p class="muted" id="transcript-empty">开始后，对方的发言将出现在这里。</p></div>
 <div class="source-panel"><h3>选择声音来源</h3><label><input type="checkbox" id="source-system" checked> 系统声音</label><div class="levels"><meter aria-label="系统音量" id="system-level" min="0" max="1" value="0"></meter><span id="system-ready">未采集</span><button type="button" id="volume-mixer" hidden title="打开 Windows 音量混合器，调整会议软件的播放音量">调会议音量</button></div>
 <div id="quiet-boost-control" hidden><label><input type="checkbox" id="quiet-boost" aria-describedby="quiet-boost-status" checked> 小声增强</label> <small class="muted" id="quiet-boost-status"></small></div>
@@ -67,7 +67,7 @@
 <div class="history-scope-status"><p id="history-status" class="muted" role="status"></p><button id="history-text-export" hidden>导出本场问答 TXT</button></div>
 <section id="review-panel" class="record" aria-labelledby="review-title" hidden>
  <div class="section-head"><div><h2 id="review-title">录音与回听</h2><p id="review-meta" class="muted"></p></div>
- <div id="review-actions" hidden><button id="review-files" hidden>打开原始录音文件夹</button><button id="review-export" class="primary">导出本场复盘包</button><button id="review-delete">删除本场录制</button></div></div>
+ <div id="review-actions" hidden><button id="recording-export" class="primary" hidden>导出本场录音</button><button id="review-files" hidden>打开原始录音文件夹</button><button id="review-export">导出本场复盘包</button><button id="review-delete">删除本场录制</button></div></div>
  <ul id="review-tracks"></ul>
  <div id="review-playback" hidden>
   <label>音源 <select id="review-source"></select></label>

@@ -3,7 +3,7 @@ const { contextBridge, ipcRenderer } = require('electron');
 const channels = new Set(['window:to-tray','window:get-opacity','window:set-opacity','app:info', 'profiles:list', 'profiles:save', 'profiles:delete',
   'documents:list', 'documents:save', 'documents:delete', 'documents:import',
   'qa:list', 'qa:save', 'qa:delete', 'qa:preview', 'qa:import', 'knowledge:search', 'common:list',
-  'review:begin','review:finish','review:list','review:detail','review:clip','review:open-originals','review:export','review:export-qa','review:delete',
+  'review:begin','review:finish','review:list','review:detail','review:clip','review:open-originals','review:export','review:export-audio','review:export-qa','review:delete',
   'history:list', 'history:delete', 'settings:get', 'settings:save',
   'answer:start', 'answer:trial', 'answer:cancel', 'answer:first-sentence', 'capture:start', 'capture:displays', 'backup:export', 'backup:import',
   'asr:start', 'asr:stop','asr:finish','asr:dialect-sentence','audio:open-volume-mixer']);

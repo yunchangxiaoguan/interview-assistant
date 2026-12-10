@@ -13,6 +13,7 @@ const clipMs = 30_000;
 const maxMs = Math.floor((0xffffffff - 44) / 32);
 const validTime = ms => Number.isFinite(ms) && ms >= 0 && ms <= maxMs;
 const trackNames = {system:'系统声音',mic:'我的麦克风'};
+const originalWavName = /^(?:系统声音|我的麦克风)(?:-[0-9a-f-]{36})?\.wav$/i;
 
 function relativeTime(ms) {
   const minutes = String(Math.floor(ms / 60_000)).padStart(2,'0');
@@ -106,6 +107,27 @@ function openReviews(db, dbPath) {
       AND sample>=COALESCE((SELECT MAX(sample) FROM review_audio WHERE session=? AND source=? AND sample<=?), ?)
     ORDER BY sample
   `);
+  function* clipChunks(id,source,from,to) {
+    for (const {sample,pcm} of readClip.iterate(id,source,to,id,source,from,from)) {
+      const first = Math.max(from,sample), last = Math.min(to,sample+pcm.length/2);
+      if (first < last) yield {sample:first-from,pcm:Buffer.from(pcm.buffer,pcm.byteOffset+(first-sample)*2,(last-first)*2)};
+    }
+  }
+  function* mixedChunks(id,samples) {
+    // Read one second at a time. No SQLite cursor is held while waiting for disk I/O.
+    for (let from=0; from<samples; from+=rate) {
+      const to = Math.min(samples,from+rate);
+      const mixed = Buffer.alloc((to-from)*2);
+      for (const {sample,pcm} of clipChunks(id,'system',from,to)) mixed.set(pcm,sample*2);
+      for (const {sample,pcm} of clipChunks(id,'mic',from,to)) {
+        for (let i=0, offset=sample*2; i<pcm.length; i+=2, offset+=2) {
+          const sum = mixed.readInt16LE(offset)+pcm.readInt16LE(i);
+          mixed.writeInt16LE(Math.max(-32768,Math.min(32767,sum)),offset);
+        }
+      }
+      yield {sample:from,pcm:mixed};
+    }
+  }
   const lastTextTime = db.prepare('SELECT MAX(ms) AS ms FROM review_text WHERE session=?');
   const lastEventTime = db.prepare('SELECT MAX(ms) AS ms FROM review_event WHERE session=?');
   function durationFor(row, tracks) {
@@ -132,7 +154,7 @@ function openReviews(db, dbPath) {
   }
   function savedFile(dir, saved) {
     if (!saved) return null;
-    if (!/^(?:系统声音|我的麦克风)(?:-[0-9a-f-]{36})?\.wav$/.test(saved.name)) throw Error('录音文件名无效');
+    if (!originalWavName.test(saved.name)) throw Error('录音文件名无效');
     return path.join(dir,saved.name);
   }
   function cleanStage(file,saved) {
@@ -290,11 +312,7 @@ function openReviews(db, dbPath) {
       const duration = durationFor(row,tracks);
       if (ms >= duration) throw Error('回听时间已超出录音范围');
       const from = ms*samplesPerMs, to = Math.min(duration,ms+clipMs)*samplesPerMs;
-      const chunks = readClip.all(id,source,to,id,source,from,from).flatMap(({sample,pcm})=>{
-        const first = Math.max(from,sample), last = Math.min(to,sample+pcm.length/2);
-        return first < last ? [{sample:first-from,pcm:pcm.subarray((first-sample)*2,(last-sample)*2)}] : [];
-      });
-      const bytes = Buffer.concat([...wav(chunks,to-from)]);
+      const bytes = Buffer.concat([...wav(clipChunks(id,source,from,to),to-from)]);
       return bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength);
     },
     remove(owner,id) {
@@ -302,6 +320,30 @@ function openReviews(db, dbPath) {
       if (exporting.has(id) || active?.id === id) throw Error('请等待本场录制或导出结束');
       removeFiles(row);
       db.prepare('DELETE FROM review_session WHERE owner=? AND id=?').run(owner,id);
+    },
+    async exportAudio(owner,id,destination) {
+      const row = session(owner,id);
+      if (row.duration===null || exporting.has(id)) throw Error('本场仍在录制或导出');
+      const tracks = readTracks(id);
+      if (!tracks.length) throw Error('该场次没有保存录音');
+      const target = audioDestination(destination,root,dbPath);
+      const samples = durationFor(row,tracks)*samplesPerMs;
+      const tmp = path.join(path.dirname(target),'.review-'+randomUUID()+'.tmp');
+      exporting.add(id);
+      let handle;
+      try {
+        handle = await fs.promises.open(tmp,'wx',0o600);
+        const chunks = tracks.length===1 ? trackChunks(id,tracks[0].source) : mixedChunks(id,samples);
+        await pipeline(Readable.from(wav(chunks,samples),{objectMode:false}),handle.createWriteStream());
+        await fs.promises.rename(tmp,target);
+      } finally {
+        try {
+          if (handle) {
+            await handle.close();
+            await fs.promises.rm(tmp,{force:true});
+          }
+        } finally { exporting.delete(id); }
+      }
     },
     async export(owner,id,destination,history) {
       session(owner,id);
@@ -326,6 +368,39 @@ function openReviews(db, dbPath) {
       } finally { exporting.delete(id); await fs.promises.rm(tmp,{force:true}); }
     }
   };
+}
+
+function audioDestination(destination,root,dbPath) {
+  if (typeof destination!=='string' || !path.isAbsolute(destination) || path.extname(destination).toLowerCase()!=='.wav') {
+    throw Error('请选择普通 WAV 文件作为导出目标');
+  }
+  if (process.platform==='win32') {
+    const win = destination.replaceAll('/','\\');
+    if (!/^(?:[a-z]:\\|\\\\[^\\.?][^\\]*\\[^\\]+\\)/i.test(win) ||
+        /^\\\\[^\\]+\\(?:pipe|mailslot|ipc\$)\\/i.test(win) ||
+        win.replace(/^[a-z]:/i,'').includes(':') ||
+        win.split('\\').some(part=>/^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]|conin\$|conout\$) *(?:\.|$)/i.test(part))) {
+      throw Error('请选择普通 WAV 文件作为导出目标');
+    }
+  }
+  const dir = fs.realpathSync.native(path.dirname(destination));
+  const target = path.join(dir,path.basename(destination));
+  const stat = fs.lstatSync(target,{throwIfNoEntry:false});
+  if (stat && !stat.isFile()) throw Error('请选择普通 WAV 文件作为导出目标');
+  const canonical = stat ? fs.realpathSync.native(target) : target;
+  if (root && stat && path.relative(fs.realpathSync.native(dbPath),canonical)==='') {
+    throw Error('请选择普通 WAV 文件作为导出目标');
+  }
+  // Track names are reserved only in the app's per-session folders, even before recovery recreates a missing WAV.
+  if (root && /^[a-f0-9]{64}$/i.test(path.basename(dir)) &&
+      [target,canonical].some(file=>originalWavName.test(path.basename(file)))) {
+    const managedRoot = fs.statSync(root,{bigint:true,throwIfNoEntry:false});
+    const parent = fs.statSync(path.dirname(dir),{bigint:true});
+    if (managedRoot && managedRoot.dev===parent.dev && managedRoot.ino===parent.ino) {
+      throw Error('此文件名用于保存原始录音，请换一个分享文件名');
+    }
+  }
+  return target;
 }
 
 function* wav(chunks, samples) {

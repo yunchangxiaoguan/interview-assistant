@@ -41,6 +41,7 @@ function setPhase(next){
  $('review-save').disabled=next!=='ready'||manual;
  updateRecordingControls();
  $('review-now').hidden=next!=='ended'||!review;
+ $('recording-now').hidden=next!=='ended'||!review?.hasAudio;
 }
 const questions=new QuestionCollector();
 const transcriptNodes=new Map();
@@ -562,6 +563,8 @@ $('end-confirm').onclick=action(async()=>{
   try{if(!manual)await stopAudio();}finally{
    try{if(review){
     const saved=await call('review:finish',{sessionId:meetingId,ms:performance.now()-review.origin});
+    const tracks=saved?.tracks || (review.failed ? (await call('review:detail',{profileId,sessionId:meetingId})).tracks : []);
+    review.hasAudio=tracks.length>0;
     if(!review.failed)reviewLabel(saved?.filesReady?'已保存原始 WAV（'+saved.tracks.map(s=>reviewSources[s]).join('、')+'），可从面试记录打开。':saved?.fileError?'音频已保留，WAV 写入失败。请检查磁盘空间与权限，再从面试记录打开原始录音。':'本场未收到可保存的音频。');
    }}
    finally{setPhase('ended');paintView();if(exitAfterEnd)leaveMeeting();else $('leave-meeting').focus();}
@@ -988,6 +991,7 @@ async function playHistoryClip(source,ms){
 function paintReviewPanel(data){
  $('review-panel').hidden=!data;$('review-actions').hidden=!data;$('review-playback').hidden=!data?.tracks.length;
  $('review-files').hidden=!windowsReview||!data?.tracks.length;
+ $('recording-export').hidden=!windowsReview||!data?.tracks.length;
  $('review-event-log').open=false;$('review-event-log').hidden=!data?.events.length;
  if(!data){
   $('review-meta').textContent='';
@@ -1150,6 +1154,17 @@ async function exportReview(sessionId) {
  if(result&&owner===profileId)notice('复盘包已保存到 '+result.file+'。完整解压后打开 index.html。');
 }
 $('review-now').onclick=action(()=>exportReview(meetingId));
+async function exportRecording(button,sessionId){
+ const owner=profileId;
+ if(!sessionId||owner!==$('profile').value||button.disabled)return;
+ button.disabled=true;button.textContent='正在导出…';
+ try{
+  const result=await call('review:export-audio',{profileId:owner,sessionId});
+  if(result&&owner===profileId)notice('录音已保存到 '+result.file);
+ }finally{button.disabled=false;button.textContent='导出本场录音';}
+}
+$('recording-now').onclick=action(e=>exportRecording(e.currentTarget,meetingId));
+$('recording-export').onclick=action(e=>exportRecording(e.currentTarget,$('history-session').value));
 $('review-files').onclick=action(async()=>{
  const owner=historyData?.owner,sessionId=$('history-session').value;
  if(owner!==profileId||owner!==$('profile').value||!historyReview?.tracks.length)return;

@@ -236,6 +236,18 @@ async function boot() {
     return files.map(file=>path.basename(file));
   });
   handle('review:delete',v=>{store.reviews.remove(v.profileId,v.sessionId);return true;});
+  handle('review:export-audio',async({profileId,sessionId})=>{
+    const recording=store.reviews.list(profileId).find(r=>r.id===sessionId);
+    if(!recording)throw Error('未找到当前人物的录制场次');
+    const date=new Date(recording.started);
+    const stamp=new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,19).replace('T','_').replaceAll(':','-');
+    const chosen=await dialog.showSaveDialog(win,{title:'导出本场录音',defaultPath:path.join(app.getPath('downloads'),'HM-录音-'+stamp+'.wav'),filters:[{name:'WAV 音频',extensions:['wav']}]});
+    if(chosen.canceled)return null;
+    if(path.extname(chosen.filePath).toLowerCase()!=='.wav')throw Error('请使用 .wav 文件扩展名保存录音。');
+    await store.reviews.exportAudio(profileId,sessionId,chosen.filePath);
+    shell.showItemInFolder(chosen.filePath);
+    return {file:chosen.filePath};
+  });
   handle('review:export',async({profileId,sessionId})=>{
     if (!store.reviews.list(profileId).some(s=>s.id===sessionId)) throw Error('未找到当前人物的录制场次');
     const chosen=await dialog.showSaveDialog(win,{title:'导出本场复盘包',defaultPath:'面试复盘-'+sessionId.slice(0,8)+'.zip',filters:[{name:'复盘包',extensions:['zip']}]});

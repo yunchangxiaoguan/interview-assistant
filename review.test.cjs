@@ -168,3 +168,174 @@ test('WAV 目录冲突时保留原文件和 PCM，异常解除后重试只生成
   assert.deepEqual(names,['系统声音.wav']);
   assert.equal(store.reviews.detail(owner,sessionId).interrupted,false);
 });
+
+function audioFixture(t, selected, dbName='test.sqlite') {
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'review-share-'));
+  const store=openStore(path.join(dir,dbName));
+  t.after(()=>{store.close();fs.rmSync(dir,{recursive:true,force:true});});
+  const owner=store.saveProfile({name:'测试甲'}).id, id=randomUUID();
+  const reviews=store.reviews;
+  reviews.begin({profileId:owner,sessionId:id,selected});
+  const pcm=(source,sample,values)=>reviews.accept({sessionId:id,kind:'pcm',source,
+    ms:sample/16,data:Int16Array.from(values).buffer});
+  return {dir,store,owner,id,reviews,pcm,dest:path.join(dir,'面试分享.wav')};
+}
+
+test('分享 WAV 逐采样保留先后发言、零电平和暂停，跨秒重叠相加时限制正负峰值',async t=>{
+  const {owner,id,reviews,pcm,dest}=audioFixture(t,['system','mic']);
+  pcm('system',8,[111,0,-13]);
+  pcm('mic',100,[-41,0,72]);
+  pcm('mic',15998,[31,10000,-10000,-20,1200]);
+  pcm('system',15999,[30000,-30000,120,0,-11]);
+  reviews.accept({sessionId:id,kind:'event',ms:1100,text:'录制暂停'});
+  reviews.accept({sessionId:id,kind:'event',ms:4500,text:'录制恢复'});
+  pcm('mic',72000,[-198,130]);
+  const originals=reviews.finish(id,5000).files;
+  const before=originals.map(file=>fs.readFileSync(file));
+  await reviews.exportAudio(owner,id,dest);
+  const output=fs.readFileSync(dest), expected=Buffer.alloc(5000*32);
+  for (const [start,values] of [[8,[111,0,-13]],[100,[-41,0,72]],
+    [15998,[31,32767,-32768,100,1200,-11]],[72000,[-198,130]]]) {
+    values.forEach((value,i)=>expected.writeInt16LE(value,(start+i)*2));
+  }
+  assert.equal(output.toString('ascii',0,4),'RIFF');
+  assert.equal(output.toString('ascii',8,16),'WAVEfmt ');
+  assert.equal(output.readUInt32LE(4),36+expected.length);
+  assert.equal(output.readUInt16LE(20),1);
+  assert.equal(output.readUInt16LE(22),1);
+  assert.equal(output.readUInt32LE(24),16000);
+  assert.equal(output.readUInt16LE(34),16);
+  assert.equal(output.readUInt32LE(40),expected.length);
+  assert.deepEqual(output.subarray(44),expected);
+  assert.deepEqual(originals.map(file=>fs.readFileSync(file)),before);
+});
+
+test('分享拒绝空场次、录制中、跨人物和非普通目标，删除与两种导出互斥',async t=>{
+  const {dir,store,owner,id,reviews,pcm,dest}=audioFixture(t,['system'],'资料库.wav');
+  const other=store.saveProfile({name:'测试乙'}).id;
+  pcm('system',8,[120,0,-42]);
+  await assert.rejects(reviews.exportAudio(owner,id,dest),/录制/);
+  const [original]=reviews.finish(id,2).files;
+  const originalBytes=fs.readFileSync(original);
+  await assert.rejects(reviews.exportAudio(other,id,dest),/人物/);
+  const emptyId=randomUUID();
+  reviews.begin({profileId:owner,sessionId:emptyId,selected:['mic']});
+  reviews.finish(emptyId,1000);
+  await assert.rejects(reviews.exportAudio(owner,emptyId,dest),/没有保存录音/);
+  const sessionDir=path.dirname(original), shared=path.join(sessionDir,'分享版.wav');
+  for (const target of [original,path.join(sessionDir,'我的麦克风.WAV'),path.join(sessionDir,'系统声音-'+randomUUID()+'.wav')]) {
+    await assert.rejects(reviews.exportAudio(owner,id,target),/原始录音/);
+  }
+  await reviews.exportAudio(owner,id,shared);
+  assert.deepEqual(fs.readFileSync(shared),originalBytes);
+  const outside=path.join(dir,path.basename(original));
+  await reviews.exportAudio(owner,id,outside);
+  assert.deepEqual(fs.readFileSync(outside),originalBytes);
+  const folder=path.join(dir,'文件夹.wav');
+  fs.mkdirSync(folder);
+  const invalid=[folder,path.join(dir,'资料库.wav'),'relative.wav',path.join(dir,'test.txt')];
+  if (process.platform==='win32') invalid.push(path.join(dir,'NUL.wav'),dest+':音轨.wav');
+  for (const target of invalid) await assert.rejects(reviews.exportAudio(owner,id,target),/普通 WAV/);
+  assert.equal(fs.existsSync(dest),false);
+  fs.writeFileSync(dest,'旧分享文件');
+  const pending=reviews.exportAudio(owner,id,dest);
+  assert.throws(()=>reviews.remove(owner,id),/导出/);
+  assert.throws(()=>store.deleteProfile(owner),/导出/);
+  await assert.rejects(reviews.exportAudio(owner,id,dest),/导出/);
+  const zip=path.join(dir,'复盘.zip');
+  await assert.rejects(reviews.export(owner,id,zip,[]),/导出/);
+  await pending;
+  assert.deepEqual(fs.readFileSync(dest),originalBytes);
+  fs.writeFileSync(dest,'用户分享副本');
+  assert.deepEqual(fs.readFileSync(original),originalBytes);
+  const pendingZip=reviews.export(owner,id,zip,[]);
+  await assert.rejects(reviews.exportAudio(owner,id,dest),/导出/);
+  await pendingZip;
+  reviews.remove(owner,id);
+  assert.equal(fs.existsSync(original),false);
+  assert.deepEqual(fs.readFileSync(shared),originalBytes);
+  assert.equal(fs.readFileSync(dest,'utf8'),'用户分享副本');
+});
+
+test('分享目标通过目录联接或硬链接指向原始录音时保留原件',async t=>{
+  const {dir,owner,id,reviews,pcm,dest}=audioFixture(t,['system']);
+  pcm('system',8,[1,-2]);
+  const [original]=reviews.finish(id,2).files;
+  const expected=fs.readFileSync(original);
+  const alias=path.join(dir,'录音目录别名');
+  try {
+    fs.symlinkSync(path.dirname(original),alias,'junction');
+    fs.linkSync(original,dest);
+  } catch (error) {
+    if (!['EPERM','ENOTSUP','EOPNOTSUPP'].includes(error.code)) throw error;
+    return t.skip('此测试环境不允许创建文件系统链接');
+  }
+  await assert.rejects(reviews.exportAudio(owner,id,path.join(alias,path.basename(original))),/原始录音/);
+  await reviews.exportAudio(owner,id,path.join(alias,'另存分享.wav'));
+  assert.deepEqual(fs.readFileSync(path.join(path.dirname(original),'另存分享.wav')),expected);
+  await reviews.exportAudio(owner,id,dest);
+  fs.writeFileSync(dest,'用户分享副本');
+  assert.deepEqual(fs.readFileSync(original),expected);
+});
+
+test('分享遇写盘错误保留旧目标、清理半成品，麦克风单轨可从 SQLite 重试',async t=>{
+  const {dir,owner,id,reviews,pcm,dest}=audioFixture(t,['mic']);
+  pcm('mic',16,[-32768,0,37,32767]);
+  const [original]=reviews.finish(id,1001).files;
+  const expected=fs.readFileSync(original);
+  fs.unlinkSync(original);
+  fs.writeFileSync(dest,'旧分享文件');
+  const entries=fs.readdirSync(dir);
+  const open=fs.promises.open;
+  const failWrite=t.mock.method(fs.promises,'open',async (...args)=>{
+    const handle=await open(...args);
+    handle.createWriteStream=()=>new (require('node:stream').Writable)({
+      write(chunk,encoding,callback) {
+        handle.write(chunk.subarray(0,8)).then(()=>callback(Error('测试写盘失败')),callback);
+      }
+    });
+    return handle;
+  });
+  await assert.rejects(reviews.exportAudio(owner,id,dest),/测试写盘失败/);
+  failWrite.mock.restore();
+  assert.equal(fs.readFileSync(dest,'utf8'),'旧分享文件');
+  assert.deepEqual(fs.readdirSync(dir),entries);
+  await reviews.exportAudio(owner,id,dest);
+  assert.deepEqual(fs.readFileSync(dest),expected);
+});
+
+test('十分钟单音源分块写盘，首尾采样与文件时长一致',async t=>{
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'review-long-')), dest=path.join(dir,'长录音.wav');
+  const store=openStore(':memory:'), reviews=store.reviews;
+  t.after(()=>{store.close();fs.rmSync(dir,{recursive:true,force:true});});
+  const owner=store.saveProfile({name:'测试人物'}).id, id=randomUUID(), duration=600_000;
+  reviews.begin({profileId:owner,sessionId:id,selected:['mic']});
+  for (const [sample,value] of [[0,123],[duration*16-1,-456]]) {
+    reviews.accept({sessionId:id,kind:'pcm',source:'mic',ms:sample/16,data:Int16Array.of(value).buffer});
+  }
+  reviews.finish(id,duration);
+  const {Readable}=require('node:stream'), from=Readable.from;
+  const baseline=process.memoryUsage().arrayBuffers;
+  let largestChunk=0, peakBuffers=baseline;
+  t.mock.method(Readable,'from',function(...args) {
+    const stream=from.apply(this,args);
+    stream.on('data',chunk=>{
+      largestChunk=Math.max(largestChunk,chunk.length);
+      peakBuffers=Math.max(peakBuffers,process.memoryUsage().arrayBuffers);
+    });
+    return stream;
+  });
+  await reviews.exportAudio(owner,id,dest);
+  assert.ok(largestChunk>0 && largestChunk<=65536);
+  assert.ok(peakBuffers-baseline<duration*32/2,'导出占用的缓冲区接近整段录音大小');
+  const size=fs.statSync(dest).size;
+  assert.equal(size,44+duration*32);
+  const fd=fs.openSync(dest,'r'), word=Buffer.alloc(2);
+  try {
+    for (const [position,expected] of [[44,123],[44+duration*16,0],[size-2,-456]]) {
+      assert.equal(fs.readSync(fd,word,0,2,position),2);
+      assert.equal(word.readInt16LE(),expected);
+    }
+  } finally { fs.closeSync(fd); }
+  t.diagnostic('输出 '+size+' 字节，最大数据块 '+largestChunk+' 字节，采样到的 ArrayBuffer 峰值增量 '+(peakBuffers-baseline)+' 字节');
+});

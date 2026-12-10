@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const {app,ipcMain,shell} = require('electron');
+const {app,ipcMain,shell,dialog} = require('electron');
 const sleep = ms=>new Promise(resolve=>setTimeout(resolve,ms));
 
 require('./smoke.cjs').run = async ({win,store,tray,dataPath})=>{
@@ -17,6 +17,16 @@ require('./smoke.cjs').run = async ({win,store,tray,dataPath})=>{
   }
   const phase = value=>until(()=>js(`document.body.dataset.sessionState===${JSON.stringify(value)}`),value);
   const owner = store.listProfiles()[0].id;
+  const saveDialog=dialog.showSaveDialog,reveal=shell.showItemInFolder,revealed=[];
+  const exportPaths=[null,path.join(dataPath,'本场录音.wav'),path.join(dataPath,'从历史导出.wav')];
+  let selections=0;
+  dialog.showSaveDialog=async(_win,options)=>{
+    assert.equal(options.title,'导出本场录音');
+    assert.equal(path.dirname(options.defaultPath),app.getPath('downloads'));
+    assert.match(path.basename(options.defaultPath),/^HM-录音-\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d\.wav$/);
+    const filePath=exportPaths[selections++];return {canceled:!filePath,filePath};
+  };
+  shell.showItemInFolder=file=>revealed.push(file);
   let opened, identity, uploadedPeak=0, passed=false;
   const frames={system:[],mic:[]}, originalAccept=store.reviews.accept;
   store.reviews.accept = packet=>{
@@ -76,6 +86,16 @@ require('./smoke.cjs').run = async ({win,store,tray,dataPath})=>{
     await until(async()=>await textOf('mic-ready')==='已收到音频','reconnected device');
     await click('audio-end');await click('end-confirm');await phase('ended');
     assert.match(await textOf('review-indicator'),/已保存原始 WAV/);
+    assert.equal(await js('document.getElementById("recording-now").checkVisibility()'),true);
+    await click('recording-now');await until(()=>selections===1,'cancel dialog');
+    await until(()=>js('!document.getElementById("recording-now").disabled'),'retry after cancel');
+    assert.equal(revealed.length,0);
+    await click('recording-now');await until(()=>revealed.includes(exportPaths[1]),'export audio after ending');
+    const shared=fs.readFileSync(exportPaths[1]);assert.equal(shared.toString('ascii',8,12),'WAVE');
+    const decoded=await js(`(async()=>{const ctx=new OfflineAudioContext(1,1,16000);
+      const b=Uint8Array.from(atob(${JSON.stringify(shared.toString('base64'))}),c=>c.charCodeAt(0));const audio=await ctx.decodeAudioData(b.buffer);
+      return [audio.numberOfChannels,audio.length,audio.getChannelData(0).some(v=>v!==0)];})()`);
+    assert.deepEqual(decoded,[1,(shared.length-44)/2,true]);
     const id=store.reviews.list(owner)[0].id;
     // Before using the history action, verify both files already exist on disk.
     const root=path.join(dataPath,'原始录音'), dirs=fs.readdirSync(root);
@@ -97,15 +117,19 @@ require('./smoke.cjs').run = async ({win,store,tray,dataPath})=>{
     await js(`(()=>{const e=document.getElementById('history-session');e.value=${JSON.stringify(id)};e.dispatchEvent(new Event('change'));})()`);
     await until(()=>js('document.getElementById("review-files").checkVisibility()'),'files button');
     await click('review-files');await until(()=>opened===dir,'openPath');
+    await click('recording-export');await until(()=>revealed.includes(exportPaths[2]),'export audio from history');
+    assert.deepEqual(fs.readFileSync(exportPaths[2]),shared);
     await js("document.querySelector('[data-page=prepare]').click()");await click('enter-meeting');await click('review-save');
     await click('audio-start');await phase('running');await click('audio-end');await click('end-confirm');await phase('ended');
     await click('leave-meeting');await click('session-manual');await click('enter-meeting');await click('audio-start');await phase('running');
     await click('audio-end');await click('end-confirm');await phase('ended');
+    assert.equal(await js('document.getElementById("recording-now").checkVisibility()'),false);
     assert.equal(store.reviews.list(owner).length,1);assert.deepEqual(fs.readdirSync(root),dirs);
-    console.log('PASS Windows Electron: two raw WAV payloads, boosted ASR only, ASR interruption, pause, tray, device loss, manual restore, history folder IPC, opt-out and typing.');
+    console.log('PASS Windows Electron: raw tracks, mixed WAV playback, end and history exports, cancellation, pause, device interruption, opt-out and typing.');
     passed=true;
   } catch(e) { console.error(e.stack); }
   finally {
+    dialog.showSaveDialog=saveDialog;shell.showItemInFolder=reveal;
     await js('Promise.all(testContexts.map(c=>c.close()))').catch(()=>{});
     store.reviews.interrupt();
     store.deleteProfile(owner);
