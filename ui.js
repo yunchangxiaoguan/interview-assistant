@@ -1,6 +1,7 @@
 import { CaptureSession, enhanceQuietSystemFrame } from './capture-session.js';
 import { projectDraft, resumeDrafts, trialSuggestions } from './preparation.js';
 import { supportsOggOpus, createOggOpusEncoder } from './opus-transport.js';
+import { spokenTopics } from './spoken-context.js';
 import { QuestionCollector, isQuestion, isMicrophoneStatement, resolveSpeechTerms, uncertainSpeechTerm } from './questions.js';
 const $=id=>document.getElementById(id), api=window.assistant;
 let profileId, qaId=null, images=[], questionTimer;
@@ -45,6 +46,38 @@ function setPhase(next){
 }
 const questions=new QuestionCollector();
 const transcriptNodes=new Map();
+let speechContextSince=0;
+const transcriptList=$('transcripts');
+let hasNewTranscript=false;
+function atLatestTranscript(){
+ return transcriptList.scrollHeight-transcriptList.clientHeight-transcriptList.scrollTop<=2;
+}
+function updateTranscriptNavigation(){
+ const latest=atLatestTranscript();
+ // Keep the latest 100 segments plus any older rows still inside the viewport.
+ const overflow=transcriptNodes.size-100;
+ if(overflow>0){
+  const viewport=transcriptList.getBoundingClientRect();
+  for(const [key,node] of [...transcriptNodes].slice(0,overflow)){
+   const row=node.getBoundingClientRect();
+   if(!latest&&row.bottom>viewport.top&&row.top<viewport.bottom)continue;
+   node.remove();
+   transcriptNodes.delete(key);
+  }
+ }
+ if(latest)hasNewTranscript=false;
+ const button=$('transcript-latest');
+ button.disabled=latest;
+ const label=hasNewTranscript?'有新转写 · 回到最新 ↓':'回到最新转写 ↓';
+ if(button.textContent!==label)button.textContent=label;
+}
+transcriptList.addEventListener('scroll',updateTranscriptNavigation);
+new ResizeObserver(updateTranscriptNavigation).observe(transcriptList);
+$('transcript-latest').onclick=()=>{
+ transcriptList.focus({preventScroll:true});
+ transcriptList.scrollTop=transcriptList.scrollHeight;
+ updateTranscriptNavigation();
+};
 const answerSource=$('answer-source');
 function submissionLabel(row){
  const kind=row.submission?.kind,source=row.submission?.audioSource;
@@ -83,15 +116,18 @@ async function cancelAnswer(view){
  }
 }
 async function resetContext(){
+ speechContextSince=performance.now();
  contextStart=answerViews.length;clearVoiceQuestions();
  await cancelAnswer();notice('已开始新话题，上方仍可回看最近答案。');
 }
 function clearMeeting(){
+ speechContextSince=0;
  interruptedAudio=false;
  resetDialect();
  images=[];imageRevision++;renderImages();$('question').value='';transcriptDraft=null;submittedInput='';contextStart=0;
  transcriptNodes.clear();const empty=document.createElement('p');empty.id='transcript-empty';empty.className='muted';
  empty.textContent=manual?'仅手动输入，本场不采集或转写声音。':'开始后，对方的发言将出现在这里。';$('transcripts').replaceChildren(empty);
+ updateTranscriptNavigation();
  for(const source of ['system','mic']){$(source+'-level').value=0;$(source+'-ready').textContent='未采集';}
  $('audio-status').textContent=manual?'手动输入 · 不采集声音':'未开始采集';$('asr-status').textContent=manual?'':'识别服务待连接';
  questions.clear();clearTimeout(questionTimer);answerRequests.clear();answerViews.length=0;currentView=selectedView=null;
@@ -189,6 +225,15 @@ function answerEvent(e){
 api.on('answer:event',answerEvent);
 function latestQuestion(){return answerViews.findLast(view=>view.index>=contextStart&&view.mode==='answer');}
 function recentQuestion(){const view=latestQuestion();return view&&performance.now()-view.askedAt<questions.followupTtlMs?view.question:'';}
+function topicsBeforeQuestion(question,speech){
+ if(!speech?.submission?.segments?.length||!$('followup').checked||speech.turn?.resetTopic)return [];
+ const first=speech.submission.segments[0];
+ const node=transcriptNodes.get(speech.submission.audioSource+':'+first.segmentId);
+ const current=node?.finalSpeech;
+ if(!current||current.generation!==audio.generation)return [];
+ const lines=[...transcriptNodes.values()].map(item=>item.finalSpeech).filter(Boolean);
+ return spokenTopics(question,lines,{start:current.start,generation:current.generation,since:speechContextSince});
+}
 function clearVoiceQuestions(){clearTimeout(questionTimer);questions.clear();}
 function routingInput(view,linked){
  const earlier=answerViews.slice(view.contextStart,view.index);
@@ -218,6 +263,7 @@ async function ask(text,mode='answer',speech=null,retry=null){
  if(!speech&&!retry){clearTimeout(questionTimer);questions.discardIncomplete();}
  if(speech?.turn?.resetTopic&&!reuse){contextStart=answerViews.length;$('condition-project').value='';}
  const linked=reuse?.linked??(mode==='answer'&&$('followup').checked);
+ const heardTopics=linked?topicsBeforeQuestion(question,speech):[];
  const parent=reuse?reuse.parent:linked?latestQuestion():null;
  const view=reuse||{index:answerViews.length,contextStart,linked,parent};
  const requestId=crypto.randomUUID(),owner=profileId,sessionId=meetingId;
@@ -250,9 +296,14 @@ async function ask(text,mode='answer',speech=null,retry=null){
   if(parent&&!reuse)view.conditions=conditions();
   const requestConditions=confirmedProject?{...view.conditions,project:confirmedProject}:view.conditions;
   const route=view.routeInput??=routingInput(view,linked);
+  if(automatic&&!confirmedProject&&Number.isFinite(speech.end)&&speech.turn.segments.every(entry=>Number.isFinite(entry.receivedAt))){
+   const submitted=performance.now(),confirmed=Math.max(...speech.turn.segments.map(entry=>entry.receivedAt));
+   if(confirmed>=speech.end&&submitted>=confirmed)view.submission={...view.submission,
+    asrMs:Math.round(confirmed-speech.end),submitWaitMs:Math.round(submitted-speech.end)-Math.round(confirmed-speech.end)};
+  }
   try{
    const {routing}=await call('answer:start',{requestId,profileId:owner,sessionId,question,mode,submission:view.submission,
-    uncertainTerm:view.uncertainTerm,confirmedProject,conditions:requestConditions,context:route.context,previous:route.previous,spoken:!!speech,images:requestImages});
+    uncertainTerm:view.uncertainTerm,heardTopics,confirmedProject,conditions:requestConditions,context:route.context,previous:route.previous,spoken:!!speech,images:requestImages});
    if(view.requestId!==requestId||owner!==profileId||sessionId!==meetingId||answerViews[view.index]!==view)return;
    if(view.finished&&!view.completed&&view.kind!=='待确认项目')return;
    view.routing=routing;view.contextFloor=routing.resetConversation?view.index:route.contextFloor;
@@ -625,8 +676,28 @@ api.on('asr:transcript',t=>{
  }
  // System audio can already produce transcripts while the microphone is still opening.
  if(!['starting','running'].includes(phase)||!['preparing','capturing'].includes(audio.state)||t.sessionId!==audio.sessionId||t.generation!==audio.generation)return;
- $('transcript-empty')?.remove();const key=t.source+':'+t.segmentId;let node=transcriptNodes.get(key);if(!node){node=document.createElement('div');node.className='transcript';transcriptNodes.set(key,node);$('transcripts').append(node);if(transcriptNodes.size>100){const first=transcriptNodes.keys().next().value;transcriptNodes.get(first).remove();transcriptNodes.delete(first);}}node.replaceChildren();const label=document.createElement('small'),content=document.createElement('div');label.textContent=(t.source==='mic'?'我的麦克风':'系统声音')+(t.isFinal?' · 已确认':' · 识别中');content.textContent=t.text;node.append(label,content);
+ const followLatest=atLatestTranscript();
+ $('transcript-empty')?.remove();
+ const key=t.source+':'+t.segmentId;
+ let node=transcriptNodes.get(key);
+ if(!node){
+  node=document.createElement('div');
+  node.className='transcript';
+  node.dataset.source=t.source;
+  node.append(document.createElement('small'),document.createElement('div'));
+  transcriptNodes.set(key,node);
+  transcriptList.append(node);
+ }
+ const [label,content]=node.children;
+ label.textContent=(t.source==='mic'?'我的麦克风':'系统声音')+(t.isFinal?' · 已确认':' · 识别中');
+ content.textContent=t.text;
+ while(node.lastChild!==content)node.lastChild.remove();
  if(t.isFinal){
+  const start=t.sourceCaptureStartMs+t.providerStartMs,end=voiceTiming(t).end;
+  if(Number.isFinite(start)&&Number.isFinite(end)&&start<=end){
+   node.finalSpeech={generation:t.generation,start,end,text:t.text.slice(0,2000)};
+   if(questions.startsNewTopic(t))speechContextSince=Math.max(speechContextSince,start);
+  }
   node.dataset.revision=String(t.revision);
   if(windowsReview&&t.source==='system')rememberDialectSentence(t,node);
   // An older transcript belongs to the topic heard at the time, even if clicked later.
@@ -647,7 +718,9 @@ api.on('asr:transcript',t=>{
    notice('已把这段转写放入输入框。核对或改字后，点击“发送”。');
   }));
  }
- $('transcripts').scrollTop=$('transcripts').scrollHeight;
+ if(followLatest)transcriptList.scrollTop=transcriptList.scrollHeight;
+ else if(t.isFinal)hasNewTranscript=true;
+ updateTranscriptNavigation();
  if(node.manuallyHandled||!$('auto-question').checked||images.length||t.source!=='system')return;
  if(!questions.segments.has(t.segmentId)&&answerViews.some(view=>view.speech?.generation===t.generation&&
   view.voiceTurn?.segments.some(segment=>segment.segmentId===t.segmentId)))return;
@@ -932,6 +1005,10 @@ function historyTiming(row){
  if(row.awaitedProjectChoice)return '等待人工确认项目，未计时';
  if(!hasSentenceTime(row))return '首句未计时';
  const seconds=(row.firstSentenceMs/1000).toFixed(2);
+ if(kind==='voice-auto'&&Number.isSafeInteger(row.submission.asrMs)&&Number.isSafeInteger(row.submission.submitWaitMs)){
+  const {asrMs,submitWaitMs}=row.submission,remaining=row.firstSentenceMs-asrMs-submitWaitMs;
+  if(remaining>=0)return '估计说完到首句 '+seconds+' 秒（转写 '+(asrMs/1000).toFixed(2)+' 秒，提交等待 '+(submitWaitMs/1000).toFixed(2)+' 秒，提交到首句 '+(remaining/1000).toFixed(2)+' 秒）';
+ }
  return '估计说完到首句 '+seconds+' 秒'+(kind==='transcript-click'?'（含点击前等待）':'');
 }
 const reviewSources={system:'系统声音',mic:'我的麦克风'};

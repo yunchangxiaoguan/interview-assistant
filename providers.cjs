@@ -131,6 +131,8 @@ function buildMessages({ question, items = [], previous = [], conditions = {}, i
   const inventory=[...counts].map(([type,count])=>`${type} ${count} 条`).join('、');
   const termNote = uncertainTerm === 'react'
     ? '本题的 react 有两种同音含义，当前语境无法排除其中任何一个。请分别用一句话回答智能体 ReAct（推理、执行工具、观察）和前端 React（组件、状态），再回答其他子问。\n'
+    : uncertainTerm === 'harness'
+      ? '这个读音可能指 Agent Harness。涉及技术含义时，以“如果您说的是 Agent Harness”开头，说明它怎样约束工具调用、保存状态或处理失败。保留题目中的人名、经历和附加条件，不凭音近另猜算法。\n'
     : uncertainTerm === 'rag' || uncertainTerm === 'redis'
       ? `本题中的读音可能指${uncertainTerm === 'rag' ? '检索增强生成 RAG' : '键值存储 Redis'}，也可能是按字面念的词或编号。保留原词，用条件句解释可确定的含义，并回答其他子问。\n` : '';
   const prompt = `本次适用条件：${JSON.stringify(conditions)}\n实际附带材料共 ${attached.length} 条${inventory?'（'+inventory+'）':''}。\n参考材料：\n${context || '没有匹配材料'}\n\n${personalIntent?'请写我作为候选人当场对面试官说的原话。能证实的先讲，缺少经历时给条件式参考说法，不要求选择项目、补资料或重新提问。\n':''}${termNote}当前问题：${question}`;

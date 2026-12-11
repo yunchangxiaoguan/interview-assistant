@@ -54,18 +54,24 @@ function routeQuestion(value, { lookup, spoken, modelAvailable }) {
   const revision=store.listProfiles().find(p=>p.id===profileId)?.knowledgeRevision;
   const validContext=value.context?.profileId===profileId && value.context?.knowledgeRevision===revision;
   if(!validContext)previous=[];
-  const retrieved=store.search(profileId,question,{conditions:value.conditions||{},spoken,
+  const heard=spoken&&lookup&&value.context?.profileId===profileId&&(validContext||value.context.knowledgeRevision===undefined)
+    &&Array.isArray(value.heardTopics)&&value.heardTopics.length<=6&&value.heardTopics.every(t=>typeof t==='string'&&/^[\p{L}0-9]{1,24}$/u.test(t))
+    ?value.heardTopics:[];
+  const searchQuestion=heard.length?'关于'+heard.join('、')+'，'+question:question;
+  // Generated replies can contain a different subject. Keep the interviewer's question history and heard terms.
+  if(heard.length)previous=previous.filter(p=>p.role==='user');
+  const retrieved=store.search(profileId,searchQuestion,{conditions:value.conditions||{},spoken,
     confirmedProject:lookup?value.confirmedProject:undefined,
     previousQuestions:lookup?previous.filter(p=>p.role==='user'&&p.content.length<=8000).slice(-3).map(p=>p.content):[]});
   const scoped=lookup&&retrieved.resolvedProject;
-  const topicQuestion=lookup&&retrieved.topicQuestion||question;
+  const topicQuestion=lookup&&retrieved.topicQuestion||searchQuestion;
   const dropProject=lookup&&(retrieved.topicChanged||retrieved.needsProjectClarification||retrieved.generalAdvice);
   const resetConversation=!validContext||!!(lookup&&(retrieved.topicChanged||retrieved.needsProjectClarification))||!!(dropProject&&value.context?.project)||!!(scoped&&previous.length&&value.context?.project!==scoped);
   if(resetConversation)previous=[];
   const applicable={...value.conditions};
   if(dropProject)delete applicable.project;
   if(scoped)applicable.project=scoped;
-  const uncertainTerm=spoken && ['react','rag','redis'].includes(value.uncertainTerm)?value.uncertainTerm:null;
+  const uncertainTerm=spoken && ['react','rag','redis','harness'].includes(value.uncertainTerm)?value.uncertainTerm:null;
   const result=lookup?chooseAnswer(topicQuestion,retrieved,{conditions:applicable,previous,uncertainTerm,modelAvailable}):retrieved;
   return {question,topicQuestion,previous,result,scoped,applicable,resetConversation,uncertainTerm};
 }

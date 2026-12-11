@@ -25,6 +25,11 @@ function submissionInput(value) {
   if (['voice-auto', 'transcript-click'].includes(value.kind)) {
     if (!['system', 'mic'].includes(value.audioSource) || (value.kind === 'voice-auto' && value.audioSource !== 'system')) throw new Error('转写声音来源无效');
     result.audioSource = value.audioSource;
+    if (value.kind==='voice-auto' && (value.asrMs!==undefined || value.submitWaitMs!==undefined)) {
+      if (![value.asrMs,value.submitWaitMs].every(ms=>Number.isSafeInteger(ms)&&ms>=0)) throw new Error('语音阶段耗时无效');
+      result.asrMs=value.asrMs;
+      result.submitWaitMs=value.submitWaitMs;
+    }
     if (!Array.isArray(value.segments) || !value.segments.length || value.segments.length > (value.kind === 'voice-auto' ? 8 : 1)) throw new Error('提交转写片段数量无效');
     const seen = new Set(); let chars = 0;
     result.segments = value.segments.map(segment => {

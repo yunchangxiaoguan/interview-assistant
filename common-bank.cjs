@@ -224,6 +224,7 @@ for (const entry of entries) {
 }
 
 function relatedQuestions(question) {
+  if (/\bharness\b/iu.test(question) && /线束|接线|电缆|安全带|攀岩|\b(?:wiring|cable|climbing|seat[- ]belt)\b/iu.test(question)) return [];
   const terms=referenceTerms(question);
   const technical=[...terms].filter(t=>/^[a-z]/u.test(t) && !/^(?:id|url|api|token|rag|agent|json|pdf|http)$/u.test(t));
   if(technical.some(t=>!documentFrequency.has(t)))return [];
@@ -337,7 +338,18 @@ const spokenScopes = [
   {id:293, anchors:[/kv\s*(?:cache|缓存)/u,/显存|解码|加速|计算/u], vocabulary:/kv|cache|缓存|推理|生成|解码|显存|内存|占用|消耗|占|吃|加速|节省|省下|重复|计算|历史|词元|位置|长度|对话|多聊|一段话|它|每|越|哪一步|存的|存|储/gu}
 ];
 const speechGlue=/为什么|怎么一回事|怎么理解|怎么|如何|怎样|干什么|什么|哪些|哪儿|哪里|啥|为啥|为何|到底|究竟|比如说|请问|请教|可以|需要|是不是|是否|分别|一个|一下|说说|讲讲|解释|通常|一般|都|用|要|这样|这些|这个|那个|又|会|为|的|了|是|吗|呢|呀|啊|吧|么|当|时候|时|还|才|更|也|就|在|有|跟|和|与|把|能|可|让|有啥|多少个|[，,、。？！?!：:（）()\s]/gu;
+// questionKey removes speech pauses and spaces. Keep the entire utterance
+// anchored so a second task or a question about personal experience survives.
+const harnessDefinition = /^(?:那么?)?(?:请|麻烦)?(?:你|您)?(?:能不能|能否|能|可以)?(?:给我|对)?(?:简单)?(?:有)?(?:了解过?|知道|听说过?|听过|理解|讲讲|讲一?下|说说|解释一下|介绍一下|谈谈|聊聊)?(?:什么是|什么叫|whatis|explain)?(?:这个|那个)?(?:在?(?:agent|智能体)(?:里面|里|中)?的?)?harness(?:这个(?:词|概念|东西|术语))?(?:是什么(?:意思)?|指的?是什么|指什么|是啥(?:意思)?|是(?:做|干)什么的|是用来干什么的|怎么理解|有了解|的含义|的概念|的作用)?(?:吗|么|嘛|呢|吧)?$/u;
+const harnessToolsQuestion = /^what\s+does\s+an\s+agent\s+harness\s+do\s+with\s+(?:its\s+)?tools\s*[?？.!。]?$/iu;
+// Require the same spelling on both sides of the request, before any alias substitution.
+const mentionedDefinition = /^(?:我想想(?:啊|呀)?[，,。.!！…]*)?(?:[你您])?(?:刚才|刚刚)?(?:在)?(?:前面|上面|(?:这|那)里(?:边|面)?|这边)?(?:提到|提及|说到)(?:了|过)?(harness|hannes|hanis|harnes)[，,。.!！]*[你您]?(?:能不能|能否|可以|能)?(?:给我)?(?:简单)?(?:解释|介绍|说|讲)(?:一下|下)?\1(?:这个词)?(?:是什么(?:意思)?|是什么意思|指什么|是啥意思)(?:吗|呢|么)?[。？！?!.]*$/iu;
+function mentionedDefinitionTerm(question) {
+  const compact = question.normalize('NFKC').trim().replace(/(?<=[\p{Script=Han}\p{P}])\s+|\s+(?=[\p{Script=Han}\p{P}])/gu,'');
+  return mentionedDefinition.exec(compact)?.[1].toLowerCase();
+}
 function safeSpokenDefinition(text) {
+  if(harnessDefinition.test(questionKey(text)) || harnessToolsQuestion.test(text.trim()) || mentionedDefinitionTerm(text)==='harness')return bySource.get('common:234');
   const q=text.normalize('NFKC').toLowerCase();
   if(!/[?？]|怎么|如何|怎样|为什么|为何|为啥|哪些|什么|啥|哪一步|哪儿|哪里/u.test(q))return null;
   if(/用(?:什么|啥)(?:模型|工具)|(?:哪个|哪款)(?:模型|工具)|一定|总是|全部|不能|不要|除非|假设|如果|前提|禁止|只(?:许|能|限|用)|不得|并非|不(?:是|用|会|需要|同意|等于)|个人|项目|你们|我们|你的|简历|实际(?:做过|用了)|多少|\d/u.test(q))return null;
@@ -369,6 +381,7 @@ function commonCitation(sourceId, sourceRevision) {
 // Only a whole, unqualified definition question can use the two-line offline answer.
 const bareSpokenTerm = /^(?:请问?|麻烦)?\s*[你您]?\s*(?:简单)?\s*(?:讲讲|讲一下|讲下|谈谈|说说|介绍一下|解释一下|什么是|what is|(?:can you )?explain)?\s*(?:[你您]对)?\s*(?:react|rag|二一\s*g|reedies)\s*(?:的理解|是什么|呢|讲一下)?[\s。？！?!]*$/iu;
 const shortTermAnswers = {
+  harness:'如果您说的是 Agent Harness，它是让智能体按规则调用工具、保存状态并在出错时重试或停止的运行系统。比如模型提出执行操作时，Harness 会先检查权限，再把执行结果交回模型。',
   react:'在智能体里，ReAct 让模型根据任务选择工具、观察执行结果，再决定下一步。在前端，React 用组件描述界面，数据或状态变化时更新显示。',
   rag:'如果这里说的是 RAG，它指检索增强生成：先检索与问题相关的资料，再让模型依据资料作答。仅凭这句读音还无法确定所指。',
   redis:'如果这里说的是 Redis，它是常用于缓存的内存键值存储，可以给键设置过期时间。这句读音也可能是一个专名。'
@@ -393,7 +406,9 @@ function routeAnswer(question, result, {conditions = {}, previous = [], uncertai
     result.needsProjectClarification || previous.some(turn => turn.role === 'user' &&
       /项目|我们|你们|版本|限于|仅限|只用|只能|不能|不得|在.{1,40}(?:下|时)|如果|假设|不要|不许|前提|限定|接下来|以下|从现在|\d+\.\d+|用(?:英文|英语|中文|日语)|以.{1,15}(?:身份|角色)|(?:限|控制在|不超过|最多)\s*[\d一二三四五六七八九十]+|(?:只|仅)(?:讲|说|回答)/u.test(turn.content));
   if (uncertainTerm) {
-    if (!contextual && bareSpokenTerm.test(question.trim()) && Object.hasOwn(shortTermAnswers,uncertainTerm)) {
+    const bare = uncertainTerm === 'harness' ?
+      mentionedDefinitionTerm(question) || harnessDefinition.test(questionKey(question.replace(/\b(?:hannes|hanis|harnes)\b/gi,'Harness'))) : bareSpokenTerm.test(question.trim());
+    if (!contextual && bare && Object.hasOwn(shortTermAnswers,uncertainTerm)) {
       return {...result, decision:'direct', route:'术语简答', answer:shortTermAnswers[uncertainTerm], items:[]};
     }
     const items = result.personalIntent || result.resolvedProject ? result.items : [];
@@ -414,7 +429,10 @@ function routeAnswer(question, result, {conditions = {}, previous = [], uncertai
   }
   if (common && !contextual && result.decision !== 'direct'){
     const items=[commonCitation('common:' + common.id, revision)];
-    if(modelAvailable===true && questionKey(question)!==questionKey(common.question))return {...result,decision:'retrieve',route:'参考公共题库生成',items};
+    if (harnessToolsQuestion.test(question.trim()))
+      return {...result, decision:'direct', route:'公共题库快答', items,
+        answer:'An agent harness checks whether a tool call is allowed, validates its arguments, runs the tool, and passes the result back to the model. If the call fails, the harness can retry or stop according to the configured rules.'};
+    if(modelAvailable===true && questionKey(question)!==questionKey(common.question) && mentionedDefinitionTerm(question)!=='harness')return {...result,decision:'retrieve',route:'参考公共题库生成',items};
     return {...result,decision:'direct',route:'公共题库快答',answer:common.answer,items};
   }
   if(result.businessScenario&&result.decision!=='direct')return {...result,decision:'none',route:'模型生成',items:[]};
@@ -490,7 +508,11 @@ function offlineAnswer(question,result){
   if(result.generalAdvice && /客户|甲方|需求方|业务方|对接/u.test(question))return local('我会先请对方挑一个最不符合预期的例子，把当时的输入、演示结果和他希望看到的结果放在一起。这样才能分清是业务目标理解错了、数据不典型，还是功能确实没做好。双方定下验收标准后，我先改影响最大的那一步，用同一个例子复演，再换一条真实业务样例一起验收。');
   if(result.items.length && !result.personalIntent){
     const item=result.items[0];
-    if(item.sourceId?.startsWith('common:'))return local('有一部分可以先说明。'+item.text,[item]);
+    // The Harness overview alone cannot answer a different implementation,
+    // personal experience or additional constraint when generation is offline.
+    const harnessOverview = item.sourceId==='common:234' || item.sourceId==='common:235';
+    if(item.sourceId?.startsWith('common:') && (!harnessOverview || findCommonAnswer(question)?.id===Number(item.sourceId.slice(7))))
+      return local('有一部分可以先说明。'+item.text,[item]);
   }
   return local('我会先明确题目的前提，拿一个最小例子逐步验证，再说明这个结论在哪些条件下成立。具体结论需要核对后再给出。');
 }

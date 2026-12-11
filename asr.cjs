@@ -8,10 +8,14 @@ const WIRE_ALLOWANCE_PER_FRAME = 16; // Client WebSocket framing, including mask
 const PARAFORMER_MODEL = 'paraformer-realtime-v2';
 const DEFAULT_ASR_MODEL = 'fun-asr-realtime-2026-02-28';
 const FUN_ASR_MODEL = 'fun-asr-realtime';
+const QWEN_STREAMING_MODEL = 'qwen-audio-3.1-asr-flash-streaming';
+// Public technical terms only. Qwen accepts inline hints on the existing ASR
+// connection. Fun-ASR realtime and Paraformer require a provisioned vocabulary_id.
+const publicVocabulary = Object.freeze({'Agent Harness': 3, 'Harness': 2, 'LangGraph': 3, 'HNSW': 3});
 const formats = Object.freeze(['pcm', 'opus']);
 const ASR_MODELS = Object.freeze([
   Object.freeze({ id: DEFAULT_ASR_MODEL, label: 'Fun-ASR 实时（推荐 · 支持多地口音 · 2026-02-28）', preferredFormat:'pcm', formats }),
-  Object.freeze({ id: 'qwen-audio-3.1-asr-flash-streaming', label: '千问 Audio 3.1 实时（技术词优先）', formats:Object.freeze(['pcm']) }),
+  Object.freeze({ id: QWEN_STREAMING_MODEL, label: '千问 Audio 3.1 实时（技术词优先）', formats:Object.freeze(['pcm']) }),
   Object.freeze({ id: PARAFORMER_MODEL, label: 'Paraformer 实时 v2', formats }),
   Object.freeze({ id: FUN_ASR_MODEL, label: 'Fun-ASR 实时（中英文）', formats })
 ]);
@@ -77,14 +81,17 @@ async function recognizeDialectSentence({apiKey, url, pcm, fetchFn, signal}) {
 function createASR({ apiKey = process.env.DASHSCOPE_API_KEY,
   url = process.env.DASHSCOPE_BASE_URL, model = DEFAULT_ASR_MODEL,
   format = 'pcm',
-  // Legacy environment vocabularies were created for Paraformer. An explicit
-  // vocabularyId must be provisioned for the selected model and workspace.
-  vocabularyId = model === PARAFORMER_MODEL ? process.env.DASHSCOPE_ASR_VOCABULARY_ID || '' : '',
+  vocabularyId,
   onTranscript = () => {}, onStatus = () => {}, WebSocketImpl, agent,
   connectTimeoutMs = 10000, maxBufferAgeMs = 1000, maxBufferedBytes = 32000,
   idleTimeoutMs = 30000 } = {}) {
   if (typeof apiKey !== 'string' || !apiKey.trim()) throw new Error('未配置百炼API密钥');
   if (!getASRModel(model).formats.includes(format)) throw new Error('语音传输格式无效');
+  if (vocabularyId === undefined) {
+    const modelKey = model.toUpperCase().replace(/[^A-Z0-9]/g, '_');
+    vocabularyId = process.env['DASHSCOPE_ASR_VOCABULARY_ID_' + modelKey] ??
+      (model === PARAFORMER_MODEL ? process.env.DASHSCOPE_ASR_VOCABULARY_ID : '') ?? '';
+  }
   if (typeof vocabularyId !== 'string' || (vocabularyId.trim() && !/^[a-z0-9_-]{1,256}$/i.test(vocabularyId.trim()))) {
     throw new Error('百炼语音热词列表 ID 格式无效');
   }
@@ -234,6 +241,7 @@ function createASR({ apiKey = process.env.DASHSCOPE_API_KEY,
         // https://help.aliyun.com/zh/model-studio/vocabulary-http-api
         parameters: { format, sample_rate: 16000, heartbeat: true, max_sentence_silence: 800,
           ...(model === PARAFORMER_MODEL && { semantic_punctuation_enabled: false }),
+          ...(model === QWEN_STREAMING_MODEL && { vocabulary: publicVocabulary }),
           ...(hotwords && { vocabulary_id: hotwords }) }, input: {}
       } });
     });

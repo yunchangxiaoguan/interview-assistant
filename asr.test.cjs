@@ -115,6 +115,7 @@ test('the immutable registry accepts exact realtime IDs and declares working wir
       try {
         const parameters = { format, sample_rate: 16000, max_sentence_silence: 800, heartbeat: true };
         if (entry.id === 'paraformer-realtime-v2') parameters.semantic_punctuation_enabled = false;
+        if (entry.id === 'qwen-audio-3.1-asr-flash-streaming') parameters.vocabulary = {'Agent Harness':3, Harness:2, LangGraph:3, HNSW:3};
         assert.equal(socket.url, 'wss://ws-test.cn-beijing.maas.aliyuncs.com/api-ws/v1/inference');
         assert.deepEqual(socket.sent[0].payload, { task_group: 'audio', task: 'asr', function: 'recognition',
           model: entry.id, parameters, input: {} });
@@ -147,6 +148,21 @@ test('legacy environment vocabulary stays with Paraformer when switching models'
   } finally {
     if (saved === undefined) delete process.env[name];
     else process.env[name] = saved;
+  }
+});
+
+test('each selected model sends only its own precompiled ID on the existing socket', async t => {
+  for (const {id} of ASR_MODELS) {
+    const key = 'DASHSCOPE_ASR_VOCABULARY_ID_' + id.toUpperCase().replace(/[^A-Z0-9]/g, '_');
+    const saved = process.env[key];
+    t.after(() => { if (saved === undefined) delete process.env[key]; else process.env[key] = saved; });
+    process.env[key] = 'vocab-' + id.replaceAll('.', '-');
+  }
+  for (const {id} of ASR_MODELS) {
+    const asr = create({model:id, vocabularyId:undefined});
+    const socket = await startReady(asr);
+    try { assert.equal(socket.sent[0].payload.parameters.vocabulary_id, 'vocab-' + id.replaceAll('.', '-')); }
+    finally { await stop(asr, socket); }
   }
 });
 

@@ -1,4 +1,4 @@
-# HM · Windows 0.10.13 验收候选
+# HM · Windows 0.10.14 验收候选
 
 用于技术备考和知情模拟面试的本地桌面助手。可以用公共题库离线练习，也可以用自己的简历核对项目回答。
 
@@ -27,6 +27,10 @@ Windows 语音场次默认保存系统声音、麦克风和云端定稿。双方
 **语音自动提问。** 在 Windows 0.10.2，面试官说「讲下你对 MCP 的理解」「举一个你用 MCP 的例子」，系统声音定稿后就可以自动提交。针对上一题的「那你再展开讲讲」也可以接着问。若转写听错技术词，可在输入框修正后提交。
 
 **英文术语转写。** 本次评测后，新装默认使用百炼 Fun-ASR 固定快照（2026-02-28），使用 16 kHz 单声道 PCM。设置中也可选千问 Audio 3.1 流式版、Paraformer v2 和 Fun-ASR 稳定版。已保存的选择继续生效。旧的 `DASHSCOPE_ASR_VOCABULARY_ID` 仅适用于同业务空间的 Paraformer。[模型比较与选型依据](WINDOWS-MODELS.md)
+
+开发版在 Agent、工具调用或编排语境中，会把听成 Hannes、Hanis、Harnes 的词按 Harness 提问。复盘保留原转写。单独听到「你听说过 Hannes 吗」时，回答以「如果您说的是 Agent Harness」开头。以上行为无需配置词表。
+
+老师如已在百炼准备好同一账号、业务空间及模型的预编译词表，可在启动 HM 前设置环境变量 `DASHSCOPE_ASR_VOCABULARY_ID_<模型名>`，把模型名转成大写，标点换成下划线。例如，默认快照使用 `DASHSCOPE_ASR_VOCABULARY_ID_FUN_ASR_REALTIME_2026_02_28`，值为已有的词表 ID。留空即可正常启动。选用千问 3.1 流式版时，HM 还会在原识别连接附上四个公开技术词 `Agent Harness`、`Harness`、`LangGraph`、`HNSW`。[百炼热词与支持的模型](https://help.aliyun.com/zh/model-studio/improve-asr-accuracy)
 
 日常听题时让会议声音从本机播放，进入面试页，双方同意后点「双方已同意，开始录音」。系统声音定稿可触发提问，麦克风记录学生原话。界面中的语音首句耗时从服务估计的声尾起算。
 

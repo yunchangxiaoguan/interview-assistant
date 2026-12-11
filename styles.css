@@ -54,3 +54,6 @@ body.meeting .app-sidebar,body.meeting main>header{display:none}body.meeting mai
 #trial-alias-target,#draft-select,#qa-bulk-rows select{max-width:100%}
 #qa-bulk-rows{max-height:52vh;overflow:auto;overflow-wrap:anywhere}
 #trial-result{white-space:pre-wrap;overflow-wrap:anywhere}
+.transcript[data-source="system"]{border-left:3px solid var(--orange);padding-left:8px}
+.transcript[data-source="system"]>small{font-weight:700;color:#75330f}
+#transcript-latest{align-self:flex-end;font-size:12px;padding:2px 6px;margin-top:4px}

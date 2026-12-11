@@ -293,7 +293,7 @@ test('adjacent independently phrased finals keep their own turn and final segmen
   const q = new QuestionCollector({now: () => 0});
   q.accept(segment('a', '介绍一下 MCP'), 0);
   q.accept(segment('b', '介绍一下', {isFinal: false}), 280);
-  assert.equal(q.waitMs(1000), null);
+  assert.equal(q.waitMs(1000), 500);
   q.accept(segment('a', '讲一下 MCP 的接入方式。', {revision: 2}), 450);
   q.accept(segment('b', '介绍一下 Redis', {revision: 2}), 500);
   q.accept(segment('c', '换个话题，讲讲模型量化。'), 600);
@@ -448,9 +448,10 @@ test('TTL expires an unfinished group and stale revisions cannot revive it', asy
   const q = new QuestionCollector({ now: () => 0, ttlMs: 1000 });
   q.accept(segment('a', '为什么', { isFinal: false }), 0);
   q.accept(segment('a', '为什么不使用', { isFinal: false, revision: 2 }), 900);
-  assert.equal(q.flush(1000), null); assert.equal(q.pending.size, 0);
-  assert.deepEqual(q.accept(segment('a', '为什么不使用锁？', { revision: 3 }), 1100), {});
-  q.accept(segment('fresh', '如何解决新问题？'), 1200); assert.equal(q.flush(1500), '如何解决新问题？');
+  assert.equal(q.flush(1000), null); assert.equal(q.pending.size, 1);
+  assert.equal(q.flush(1900), null); assert.equal(q.pending.size, 0);
+  assert.deepEqual(q.accept(segment('a', '为什么不使用锁？', { revision: 3 }), 2000), {});
+  q.accept(segment('fresh', '如何解决新问题？'), 2100); assert.equal(q.flush(2500), '如何解决新问题？');
 });
 
 test('segment/character/history limits do not truncate only the negation', async () => {
@@ -745,4 +746,162 @@ test('a final ASR correction of the active turn replaces one fragment and keeps 
   assert.equal(oldTurn.segments[0].rawText, '为什么用 Redis？');
   assert.deepEqual(q.accept(updated, 1600, { reviseSubmitted: true }), {});
   assert.equal(q.flush(2250), null);
+});
+
+test('a confirmed question survives the 15s boundary and later independent partials', async () => {
+  const { QuestionCollector } = await modulePromise;
+  const q = new QuestionCollector({ now: () => 0 });
+  q.accept(segment('long', '解释一下', {isFinal:false}), 0);
+  q.accept(segment('long', '解释一下 Redis。', {revision:2}), 14500);
+  assert.equal(q.waitMs(15000), 150);
+  assert.equal(q.flush(15150), '解释一下 Redis。');
+  q.clear();
+  q.accept(segment('one', '解释一下 TCP 握手。'), 0);
+  q.accept(segment('two', '介绍一下 Redis', {isFinal:false}), 200);
+  assert.equal(q.waitMs(200), 450);
+  assert.equal(q.flush(650), '解释一下 TCP 握手。');
+  assert.equal(q.flush(1000), null);
+  q.accept(segment('two', '介绍一下 Redis 持久化。', {revision:2}), 3000);
+  assert.equal(q.flush(3650), '介绍一下 Redis 持久化。');
+});
+
+test('independent fast questions retain distinct turns across or within a provider final', async () => {
+  const { QuestionCollector } = await modulePromise;
+  const one = '解释一下 TCP 握手。', two = '怎么防止 Redis 缓存穿透？';
+  for (const same of [false,true]) {
+    const q = new QuestionCollector({now:()=>0});
+    q.accept(segment('a', same ? one + two : one), 0);
+    if (!same) q.accept(segment('b', two), 300);
+    assert.equal(q.flush(650), one);
+    const first = q.lastTurn;
+    assert.equal(q.flush(950), two);
+    assert.notEqual(q.lastTurn.id, first.id);
+    assert.deepEqual(q.lastTurn.segments.map(s=>[s.segmentId,s.revision,s.rawText]), [[same?'a':'b',1,same?one+two:two]]);
+    assert.equal(q.flush(1600), null);
+  }
+});
+
+test('revising a multi-question final updates only the active turn and keeps original evidence', async () => {
+  const { QuestionCollector } = await modulePromise;
+  const q = new QuestionCollector({now:()=>0});
+  const first = 'TCP 握手是什么？', second = 'Redis 持久化有哪些方式？', revised = 'Redis 淘汰策略有哪些？';
+  q.accept(segment('ab',first + second));
+  assert.equal(q.flush(650),first);
+  const firstTurn = q.lastTurn;
+  assert.equal(q.flush(650),second);
+  const secondId = q.lastTurn.id;
+  q.accept(segment('ab',first + revised,{revision:2}),1000,{reviseSubmitted:true});
+  assert.equal(q.flush(1650),revised);
+  assert.equal(q.lastTurn.id,secondId);
+  assert.equal(q.lastTurn.revision,2);
+  assert.equal(q.lastTurn.segments[0].rawText,first+revised);
+  assert.equal(firstTurn.segments[0].rawText,first+second);
+  assert.equal(q.flush(2000),null);
+});
+
+test('English sound checks and indirect statements do not trigger questions; English stops close a turn', async () => {
+  const { isQuestion, QuestionCollector } = await modulePromise;
+  for (const text of ['Can you hear me?', 'Hello, can you hear me clearly?', 'How are you?',
+    'This graph shows how Redis uses memory.', '听得到吗？', '声音可以吗？', '你吃饭了吗？', '喂喂喂，你这边能听得到我说话吗？']) assert.equal(isQuestion(text),false,text);
+  for (const text of ['Does Redis support transactions', 'How does audio echo cancellation work?',
+    'Can you hear me? Explain Redis persistence.', 'Explain Redis persistence.']) assert.equal(isQuestion(text),true,text);
+  const q = new QuestionCollector({now:()=>0});
+  q.accept(segment('en','Explain Redis persistence.'));
+  assert.equal(q.waitMs(0),650);
+});
+
+test('an ambiguous partial has bounded hold time; a later complete independent question can overtake an earlier partial', async () => {
+  const { QuestionCollector } = await modulePromise;
+  const q = new QuestionCollector({now:()=>0});
+  q.accept(segment('tcp','解释一下 TCP 握手。'),0);
+  q.accept(segment('next','介绍一下',{isFinal:false}),280);
+  assert.equal(q.flush(1499),null);
+  assert.equal(q.flush(1500),'解释一下 TCP 握手。');
+  assert.equal(q.waitMs(2000),null);
+  q.accept(segment('next','介绍一下 Redis 缓存',{isFinal:false,revision:2}),3000);
+  q.accept(segment('third','讲讲 MySQL 事务。'),3200);
+  assert.equal(q.flush(3850),'讲讲 MySQL 事务。');
+  q.accept(segment('next','介绍一下 Redis 缓存策略。',{revision:3}),5000);
+  assert.equal(q.flush(5650),'介绍一下 Redis 缓存策略。');
+});
+
+test('within a single final, quotes, cancellation and dependent conditions retain their scope', async () => {
+  const { QuestionCollector } = await modulePromise;
+  const q = new QuestionCollector({now:()=>0});
+  const a = '解释一下 TCP。', b = '介绍一下 Redis。', c = '什么是 JVM？';
+  for (const separate of [true,false]) {
+    q.clear();
+    q.accept(segment('ab', separate ? a+b : a+b+'这题先跳过。下一题，'+c));
+    if (separate) q.accept(segment('skip','这题先跳过。下一题，'+c),300);
+    assert.equal(q.flush(950),a);
+    assert.equal(q.flush(950),c);
+    assert.equal(q.flush(1600),null);
+  }
+  q.clear();
+  q.accept(segment('ab',a+b));
+  q.accept(segment('extra','以及它的持久化策略。'),120);
+  q.accept(segment('stop','这题先跳过。'),220);
+  assert.equal(q.flush(900),a);
+  assert.equal(q.flush(1000),null);
+  for (const text of ['解释一下 TCP。以及它如何处理丢包？', '如果不能增加内存，怎么防止 Redis 缓存穿透？',
+    '面试官刚才说“Redis 是什么？TCP 是什么？”你怎么理解这两个问题？']) {
+    q.clear(); q.accept(segment('single',text));
+    assert.equal(q.flush(650),text);
+    assert.equal(q.flush(650),null);
+  }
+});
+
+test('a revision between two questions in one final preserves the pending suffix and stable turn IDs', async () => {
+  const {QuestionCollector} = await modulePromise;
+  const q = new QuestionCollector({now:()=>0});
+  const a='TCP 握手是什么？', revised='TCP 挥手是什么？', b='Redis 持久化有哪些方式？';
+  q.accept(segment('one',a+b));
+  assert.equal(q.flush(650),a);
+  const firstId=q.lastTurn.id;
+  q.accept(segment('one',revised+b,{revision:2}),651,{reviseSubmitted:true});
+  assert.equal(q.flush(1301),revised);
+  assert.equal(q.lastTurn.id,firstId);
+  assert.equal(q.lastTurn.revision,2);
+  assert.equal(q.flush(1301),b);
+  assert.notEqual(q.lastTurn.id,firstId);
+  assert.deepEqual(q.lastTurn.segments.map(s=>[s.segmentId,s.rawText,s.revision]),[['one',revised+b,2]]);
+  assert.equal(q.flush(2300),null);
+});
+
+test('a delayed timer still submits completed finals while paused conditions expire; rapid comma-separated questions stay distinct', async () => {
+  const {QuestionCollector} = await modulePromise;
+  const q = new QuestionCollector({now:()=>0});
+  const rapid='TCP 握手是什么，Redis 持久化有哪些方式？';
+  q.accept(segment('batch',rapid));
+  assert.equal(q.flush(16000),'TCP 握手是什么');
+  assert.equal(q.flush(16001),'Redis 持久化有哪些方式？');
+  assert.equal(q.lastTurn.segments[0].rawText,rapid);
+  q.accept(segment('condition','假设不能增加服务器。'),17000);
+  assert.equal(q.flush(33000),null);
+  assert.equal(q.pending.size,0);
+  const limited=new QuestionCollector({now:()=>0,maxSegments:2});
+  assert.equal(limited.accept(segment('many','什么是 TCP？什么是 Redis？什么是 JVM？')).discarded,true);
+  assert.equal(limited.flush(),null);
+});
+
+test('现场通话确认不单独提交，混合定稿只提交编排层问题并保存原文', async () => {
+  const { QuestionCollector, isQuestion } = await modulePromise;
+  const q = new QuestionCollector({now:()=>0});
+  for (const text of ['这网络卡住了吗？','是不是网络不好？','有听到吗？']) {
+    assert.equal(isQuestion(text,true),false,text);
+    q.accept(segment('check-'+text,text));
+    assert.equal(q.flush(900),null);
+    assert.equal(q.pending.size,0);
+  }
+  const ask='我说你刚提到那个编排层，你重点讲一下那九个节点是啥。';
+  const raw='有听到吗？是不是网络不好？'+ask;
+  q.accept(segment('mixed',raw,{revision:2}));
+  assert.equal(q.flush(900),ask);
+  assert.deepEqual(q.lastTurn.segments.map(s=>[s.segmentId,s.revision,s.rawText]),[['mixed',2,raw]]);
+  assert.equal(q.flush(1900),null);
+  for (const text of ['为什么服务网络卡住了？','网络不好时怎么设计重试？','是不是网络不好导致了请求超时？','是不是网络不好， 怎么从日志确认？']) {
+    q.accept(segment('tech-'+text,text));
+    assert.equal(q.flush(900),text);
+    assert.equal(q.flush(1900),null);
+  }
 });

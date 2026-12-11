@@ -357,7 +357,8 @@ function openReviews(db, dbPath) {
           zip.file(source+'.wav', Readable.from(wav(trackChunks(id,source),data.duration*samplesPerMs)));
         }
         data.refs = history.filter(h=>h.sessionId===id && h.profileId===owner).reverse()
-          .map(h=>({question:h.question,answer:h.answer}));
+          .map(h=>({question:h.question,answer:h.answer,submissionKind:h.submission?.kind,answerRoute:h.answerRoute,
+            firstSentenceMs:h.firstSentenceMs,asrMs:h.submission?.asrMs,submitWaitMs:h.submission?.submitWaitMs}));
         zip.file('逐字稿.txt',transcriptText(data));
         const html = fs.readFileSync(path.join(__dirname,'review-page.html'),'utf8')
           .replace('/*REVIEW_DATA*/',()=>JSON.stringify(data).replaceAll('<','\\u003c'));

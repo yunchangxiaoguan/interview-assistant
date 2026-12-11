@@ -271,7 +271,7 @@ async function runSubmissionCheck({app,win,store,dataPath,settings}){
   const history=()=>store.listHistory(profileId);
   async function completed(count,kind){const deadline=Date.now()+8000;while(history().length<count&&Date.now()<deadline)await sleep(50);assert.equal(history().length,count);assert.equal(history()[0].submission.kind,kind);await wait("document.getElementById('answer-kind').textContent==='回答完成'");}
   let captureId='synthetic-submission-check';
-  function transcript(segmentId,text,{source='system',revision=1,isFinal=true,end}={}){win.webContents.send('asr:transcript',{sessionId:captureId,generation:1,source,segmentId,revision,isFinal,text,sourceCaptureStartMs:0,providerEndMs:end});}
+  function transcript(segmentId,text,{source='system',revision=1,isFinal=true,start,end}={}){win.webContents.send('asr:transcript',{sessionId:captureId,generation:1,source,segmentId,revision,isFinal,text,sourceCaptureStartMs:0,providerStartMs:start,providerEndMs:end});}
   async function checkLiveTime(){
    const display=await evaluate("document.getElementById('timing').textContent");
    const deadline=Date.now()+2000;while(history()[0].firstSentenceMs==null&&Date.now()<deadline)await sleep(20);
@@ -462,6 +462,39 @@ async function runSubmissionCheck({app,win,store,dataPath,settings}){
   assert.equal(normalizedRow.submission.segments[0].text,rawRedis);
   assert.equal(requests,sentBefore);
   checks.push('A cache question with misheard reedies finds the saved Redis answer locally while the submitted ASR segment retains the original spelling');
+  await click('clear-context');
+  const tcp='解释一下 TCP 握手。',redis='怎么防止 Redis 缓存穿透？',joined=tcp+redis;
+  const countBeforeFast=store.listHistory(other).length;
+  transcript('two-questions-one-breath',joined);
+  await wait("document.getElementById('answer-question').textContent==="+JSON.stringify(redis)+" && document.getElementById('answer-kind').textContent==='回答完成'");
+  assert.ok(await evaluate("[...document.querySelectorAll('#question-list button')].some(b=>b.title==="+JSON.stringify(tcp)+")"));
+  const fastRows=store.listHistory(other).filter(row=>row.submission?.segments?.some(s=>s.segmentId==='two-questions-one-breath'));
+  assert.equal(store.listHistory(other).length,countBeforeFast+2);
+  assert.deepEqual(new Set(fastRows.map(row=>row.question)),new Set([tcp,redis]));
+  assert.ok(fastRows.every(row=>row.answer && row.submission.segments[0].text===joined));
+  await click('clear-context');
+  const misheard='What does an agent Ernest do with tools?';
+  transcript('harness-fast',misheard);
+  await wait("document.getElementById('answer').textContent.startsWith('An agent harness') && document.getElementById('answer-kind').textContent==='回答完成'");
+  const harnessRow=store.listHistory(other)[0];
+  assert.match(harnessRow.question,/agent harness/i);
+  assert.equal(harnessRow.submission.segments[0].text,misheard);
+  checks.push('One provider final submits two distinct questions with both histories and full source text; a fast-speech Harness error returns a relevant answer and preserves the original Ernest transcript');
+  await click('clear-context');
+  if(!await evaluate("document.getElementById('followup').checked"))await click('followup');
+  const speechStart=await evaluate('performance.now()');
+  await sleep(120);
+  transcript('agent-method','我先用 ReAct 做工具调用，再考虑编排。',{source:'mic',start:speechStart,end:speechStart+40});
+  const followup='所以现在合理的方案一般是什么样？';
+  transcript('method-followup',followup,{start:speechStart+50,end:speechStart+100});
+  await wait("document.getElementById('answer-question').textContent==="+JSON.stringify(followup)+" && document.getElementById('answer-kind').textContent==='回答完成'");
+  const enriched=lastPrompt.split('当前问题：').at(-1);
+  assert.match(enriched,/react/iu);assert.match(enriched,/工具调用/u);
+  assert.ok(enriched.endsWith(followup));assert.ok(!lastPrompt.includes('我先用 ReAct'));
+  const followupRow=store.listHistory(other)[0];
+  assert.equal(followupRow.question,followup);
+  assert.ok(Number.isSafeInteger(followupRow.submission.asrMs)&&Number.isSafeInteger(followupRow.submission.submitWaitMs));
+  checks.push('Spoken follow-up uses recent technical terms from the real microphone transcript, preserves the original question and saves separate ASR and submit delays');
   win.webContents.send('asr:status',{sessionId:captureId,generation:1,source:'system',state:'error',message:'模拟断线'});
   await wait("document.getElementById('type-instead').checkVisibility()");
   await click('type-instead');await wait('document.body.dataset.sessionState==="running"');

@@ -57,7 +57,7 @@ test('录制跨重启导出：双声道时钟、修订、漏提的追问和人�
   await store.reviews.export(owner,id,dest,[
     {profileId:other,sessionId:id,question:'其他人',answer:'私有'},
     {profileId:owner,sessionId:alt,question:'其他场',answer:'私有'},
-    {profileId:owner,sessionId:id,question:'第一题',answer:'参考答案'}
+    {profileId:owner,sessionId:id,question:'第一题',answer:'参考答案',submission:{kind:'voice-auto',asrMs:420,submitWaitMs:650},firstSentenceMs:1600,answerRoute:'模型生成'}
   ]);
   const zip=await JSZip.loadAsync(fs.readFileSync(dest),{checkCRC32:true});
   const html=await zip.file('index.html').async('string');
@@ -70,7 +70,7 @@ test('录制跨重启导出：双声道时钟、修订、漏提的追问和人�
   const json=JSON.parse(html.match(/id="data">([\s\S]*?)<\/script>/)[1]);
   assert.equal(json.lines.length,107);assert.ok(json.lines.some(l=>l.text==='修订 </script> 原话'));
   assert.deepEqual(json.lines.filter(l=>l.question).map(l=>l.text),['修订 </script> 原话','第二题','未提交的第三题']);
-  assert.equal(json.events[0].text,'录制暂停');assert.deepEqual(json.refs,[{question:'第一题',answer:'参考答案'}]);
+  assert.equal(json.events[0].text,'录制暂停');assert.deepEqual(json.refs,[{question:'第一题',answer:'参考答案',submissionKind:'voice-auto',asrMs:420,submitWaitMs:650,firstSentenceMs:1600,answerRoute:'模型生成'}]);
   const wav=await zip.file('system.wav').async('nodebuffer'), mic=await zip.file('mic.wav').async('nodebuffer');
   assert.deepEqual(fs.readFileSync(originals[0]),wav);
   assert.deepEqual(fs.readFileSync(originals[1]),mic);

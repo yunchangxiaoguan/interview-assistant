@@ -71,7 +71,19 @@ for(const source of ['system','mic']){
 }
 el('gaps').textContent='两路使用同一条时间轴。暂停或尚未收到数据的时段在 WAV 中留作静音。';
 for(const e of data.events)el('events').append(make('li',time(e.ms)+' · '+e.text));
-for(const ref of data.refs){const d=make('details');d.append(make('summary',ref.question),make('pre',ref.answer));el('refs').append(d);}
+for(const ref of data.refs){
+  const d=make('details'),label=({ 'voice-auto':'自动提问','transcript-click':'点击转写',manual:'手动输入',image:'图片' })[ref.submissionKind];
+  const meta=[label,ref.answerRoute].filter(Boolean),secs=ms=>(ms/1000).toFixed(2)+' 秒';
+  if(Number.isSafeInteger(ref.firstSentenceMs))meta.push('估计说完到首句 '+secs(ref.firstSentenceMs));
+  if(Number.isSafeInteger(ref.asrMs)&&Number.isSafeInteger(ref.submitWaitMs)){
+    meta.push('转写 '+secs(ref.asrMs),'提交等待 '+secs(ref.submitWaitMs));
+    const remaining=ref.firstSentenceMs-ref.asrMs-ref.submitWaitMs;
+    if(Number.isSafeInteger(remaining)&&remaining>=0)meta.push('提交到首句 '+secs(remaining));
+  }
+  d.append(make('summary',ref.question));
+  if(meta.length)d.append(make('small',meta.join(' · ')));
+  d.append(make('pre',ref.answer));el('refs').append(d);
+}
 if(!data.refs.length)el('refs').textContent='本场没有已完成的助手参考答案。';
 el('second').max=String(data.duration/1000);
 el('add').onsubmit=e=>{e.preventDefault();const text=el('words').value.trim();if(!text)return;
