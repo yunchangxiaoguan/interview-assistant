@@ -1287,5 +1287,29 @@ async function initWindowOpacity(){
   choice.parentElement.hidden=false;
  }
 }
-async function init(){showPage('prepare');setPhase('outside');await refreshProfiles();const info=await call('app:info');windowsReview=info.platform==='win32';if(windowsReview)await initWindowOpacity().catch(e=>notice(e.message));if(info.platform==='darwin'){for(const key of document.querySelectorAll('.shortcut-strip kbd'))key.textContent=key.textContent.replace('Ctrl','⌘');}for(const b of document.querySelectorAll('.tray-button'))b.hidden=!info.trayAvailable;$('protection').textContent=info.protected?'窗口保护已开启 · 共享效果待实测':'窗口保护未开启';$('data-path').textContent=info.dataPath;for(const d of await call('capture:displays')){const o=document.createElement('option');o.value=d.id;o.textContent=d.label+(d.primary?'（主屏）':'');$('display').append(o);}if(!info.shortcutRegistered)notice('截图快捷键被其他软件占用，可使用“框选截图”按钮。');await loadSettings();document.body.dataset.ready='true';}
+async function init(){
+  showPage('prepare');setPhase('outside');await refreshProfiles();
+  const info=await call('app:info');
+  windowsReview=info.platform==='win32';
+  if(windowsReview){
+    for(const hint of document.querySelectorAll('.open-shortcut')){
+      if(info.openShortcut){
+        const key=document.createElement('kbd');
+        key.textContent=info.openShortcut.replace('Control','Ctrl').split('+').join(' + ');
+        hint.replaceChildren(key,' 唤起 HM');
+      }else{
+        hint.textContent=info.trayAvailable?'唤起键不可用，点击托盘里的 HM 图标找回窗口。':'唤起键不可用，再次双击 HM.exe 找回窗口。';
+      }
+      hint.hidden=false;
+    }
+    await initWindowOpacity().catch(e=>notice(e.message));
+  }
+  if(info.platform==='darwin'){for(const key of document.querySelectorAll('.shortcut-strip kbd'))key.textContent=key.textContent.replace('Ctrl','⌘');}
+  for(const b of document.querySelectorAll('.tray-button'))b.hidden=!info.trayAvailable;
+  $('protection').textContent=info.protected?'窗口保护已开启 · 共享效果待实测':'窗口保护未开启';
+  $('data-path').textContent=info.dataPath;
+  for(const d of await call('capture:displays')){const o=document.createElement('option');o.value=d.id;o.textContent=d.label+(d.primary?'（主屏）':'');$('display').append(o);}
+  if(!info.shortcutRegistered)notice('截图快捷键被其他软件占用，可使用“框选截图”按钮。');
+  await loadSettings();document.body.dataset.ready='true';
+}
 init().catch(e=>notice('初始化失败：'+e.message));

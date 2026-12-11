@@ -27,6 +27,7 @@ let win, store, settings, capture, tray, trayMenu, asrEpoch=0;
 const activeAnswers = new Map();
 const recognizers = new Map();
 let asrSession;
+let openShortcut=null;
 function send(channel, value) { if (win && !win.isDestroyed()) win.webContents.send(channel, value); }
 function trusted(event) { return win && !win.isDestroyed() && event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame; }
 function stopAnswer(requestId) {
@@ -145,7 +146,9 @@ function restoreWindow(){
   if(!win||win.isDestroyed())return;
   if (process.platform === 'win32') win.setSkipTaskbar(trayAvailable());
   if(win.isMinimized())win.restore();
-  win.show();win.focus();
+  win.show();
+  if(process.platform==='win32')win.moveTop();
+  win.focus();
 }
 function installTray(){
   try{
@@ -173,7 +176,12 @@ async function boot() {
   win=createMainWindow({preload,html,skipTaskbar:trayAvailable(),opacityPercent:windowOpacity?.percent});
   installCapturePermissions(win.webContents.session,desktopCapturer,pathToFileURL(html).href);
   capture=installScreenshotHandlers({ipcMain,globalShortcut,getWindow:()=>win,preload});
-  handle('app:info',()=>({version:app.getVersion(),platform:process.platform,trayAvailable:trayAvailable(),dataPath,protected:win.isContentProtected(),shortcutRegistered:capture.shortcutRegistered,asrConfigured:settings.get().asrKeyConfigured}));
+  if(process.platform==='win32'){
+    const showHM=()=>{capture.cancelCapture();restoreWindow();};
+    openShortcut=['Control+Alt+H','Control+Shift+F9'].find(key=>globalShortcut.register(key,showHM))??null;
+    if(openShortcut&&trayAvailable())tray.setToolTip('HM · '+openShortcut.replace('Control','Ctrl')+' 唤起窗口');
+  }
+  handle('app:info',()=>({version:app.getVersion(),platform:process.platform,trayAvailable:trayAvailable(),dataPath,protected:win.isContentProtected(),openShortcut,shortcutRegistered:capture.shortcutRegistered,asrConfigured:settings.get().asrKeyConfigured}));
   handle('audio:open-volume-mixer',async ()=>{
     if(process.platform!=='win32')throw Error('音量混合器仅适用于 Windows。');
     const error=await shell.openPath(path.join(process.env.SystemRoot,'System32','SndVol.exe'));
@@ -363,4 +371,7 @@ if(!selfTest&&!app.requestSingleInstanceLock())app.quit();
 else app.whenReady().then(boot).catch(error=>{dialog.showErrorBox('启动失败',error.message);app.exit(1);});
 app.on('second-instance',restoreWindow);
 app.on('window-all-closed',()=>app.quit());
-app.on('before-quit',()=>{tray?.destroy();tray=null;stopAnswer();stopASR();capture?.dispose();store?.close();store=null;});
+app.on('before-quit',()=>{
+  if(openShortcut){globalShortcut.unregister(openShortcut);openShortcut=null;}
+  tray?.destroy();tray=null;stopAnswer();stopASR();capture?.dispose();store?.close();store=null;
+});

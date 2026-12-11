@@ -10,10 +10,10 @@
 <div class="prep-section"><h2>面试资料</h2><p>当前使用 <span id="prep-profile">我的资料</span> 的知识库和问答。</p><button id="prep-resume-import">导入简历并整理</button> <button id="prep-trial">试问一题</button></div>
 <div class="prep-section"><h2>技术定制</h2><div class="conditions"><label>适用项目<input id="condition-project" placeholder="可选，如知识库问答系统"></label><label>技术版本<input id="condition-version" placeholder="可选，如 Python 3.12"></label></div></div>
 <div class="prep-section"><h2>提问方式</h2><label><input type="checkbox" id="session-manual"> 仅手动输入问题</label><p class="muted">默认听取电脑播放的对方声音。开始面试后，保持「自动提问」勾选，对方问完就会出答案。只想打字练习时再勾选此项。</p></div>
-<footer class="prep-footer"><button id="enter-meeting" class="primary">前往面试</button><p class="muted">进入面试页后，点击「开始面试」开始本场。</p></footer>
+<footer class="prep-footer"><button id="enter-meeting" class="primary">前往面试</button><p class="muted">进入面试页后，点击「开始面试」开始本场。</p><p class="muted open-shortcut" hidden></p></footer>
 </section>
 <section id="workspace" class="page" aria-label="面试现场">
-<div class="shortcut-strip"><strong>快捷键</strong><span><kbd>Ctrl + P</kbd> 固定／解除固定</span><span><kbd>Ctrl + Enter</kbd> 发送问题</span><span><kbd>Ctrl + Shift + S</kbd> 框选截图</span><label class="window-opacity" hidden>窗口不透明度 <select class="window-opacity-choice"></select></label><button class="tray-button" hidden>收起到托盘</button><button id="leave-meeting">返回准备页</button></div>
+<div class="shortcut-strip"><strong>快捷键</strong><span class="open-shortcut" hidden></span><span><kbd>Ctrl + P</kbd> 固定／解除固定</span><span><kbd>Ctrl + Enter</kbd> 发送问题</span><span><kbd>Ctrl + Shift + S</kbd> 框选截图</span><label class="window-opacity" hidden>窗口不透明度 <select class="window-opacity-choice"></select></label><button class="tray-button" hidden>收起到托盘</button><button id="leave-meeting">返回准备页</button></div>
 <div class="meeting-grid">
 <section class="question-panel"><h2>本场问题</h2><div id="question-list" aria-label="按题名回看"></div><div class="answer-navigation"><button id="answer-prev" disabled>上一题</button><span id="answer-position" class="muted"></span><button id="answer-next" disabled>下一题</button><button id="answer-latest" disabled>最新</button></div><label class="pin-control"><input type="checkbox" id="pin-answer"> 固定当前答案</label></section>
 <div class="answer-column">
