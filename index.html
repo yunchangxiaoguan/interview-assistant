@@ -1,6 +1,6 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' blob:; worker-src 'self' blob:; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'">
-<title>云长 AI</title><link rel="icon" href="favicon.ico"><link rel="stylesheet" href="styles.css"><link rel="stylesheet" href="studio.css"></head><body>
+<title>云长 AI</title><link rel="icon" href="favicon.ico"><link rel="stylesheet" href="styles.css"><link rel="stylesheet" href="studio.css"><link rel="stylesheet" href="pack-practice.css"></head><body>
 <aside class="app-sidebar">
  <div class="brand-row">
   <img src="app-icon.svg" alt="" width="44" height="44">
@@ -17,6 +17,7 @@
   <h2>专项练习</h2>
   <div id="drill-types" role="group" aria-label="按题型选择"></div>
   <button id="review-queue" data-icon="flag" title="仅保留本次打开、当前人物标记的题目" aria-pressed="false">待重练<span id="mark-count">0</span></button>
+  <button id="pack-open" aria-haspopup="dialog" data-icon="book">面试专项题库<span data-icon="out"></span></button>
   <button id="bank-jump" data-icon="library">查全部题库<span data-icon="out"></span></button>
  </div>
  <div class="aside-bottom">
@@ -155,7 +156,7 @@
 <details id="common-bank"><summary id="common-heading">公共技术题库 · 内置知识与问答　｜　大模型应用开发主线</summary>
 <div class="study-banner">
  <div><strong>大模型应用开发</strong><span>16 道核心题 · 4 道跨岗位加练 · 每题两轮追问</span></div>
- <div class="bank-actions"><button id="common-main" class="primary" disabled>回到应用开发主线</button><button id="common-all" disabled>查全部内容</button></div>
+ <div class="bank-actions"><button id="pack-manage" aria-haspopup="dialog">专项练习与启停</button><button id="common-main" class="primary" disabled>回到应用开发主线</button><button id="common-all" disabled>查全部内容</button></div>
 </div>
 <div id="common-stages" hidden>
  <div class="bank-actions" id="common-stage-buttons" aria-label="按项目环节练习"></div>
@@ -305,5 +306,30 @@
  <div id="redo-compare" hidden><b>当时的参考回答 · 请核对事实</b><p id="redo-answer"></p></div></div>
  <div class="redo-actions"><small>仅本机查看，不录音，不发送给模型</small>
  <button id="redo-prev">上一题</button><button id="redo-reveal" class="primary" aria-expanded="false" aria-controls="redo-compare">看原回答</button><button id="redo-next">下一题</button></div>
+</dialog>
+<dialog id="pack-window" aria-labelledby="pack-title">
+ <div class="pk-header"><img src="app-icon.svg" width="36" height="36" alt=""><h2 id="pack-title">面试专项题库</h2><span id="pk-owner"></span><button id="pk-close" aria-label="关闭专项题库">关闭</button></div>
+ <div class="pk-layout">
+  <div class="pk-rail">
+   <div id="pk-packs" role="group" aria-label="选择题库"></div>
+   <div class="pk-hint">启停仅影响当前人物。停用的题不参与专项练习和公共题库答题。个人副本独立管理。</div>
+   <button id="pk-browse">查看本组与逐题管理</button>
+  </div>
+  <div class="pk-main">
+   <div class="pk-tools">
+    <select aria-label="按主题练习" id="pk-unit"></select>
+    <button id="pk-misses" aria-pressed="false">本次错题</button>
+    <button id="pk-mix">打乱题序</button>
+    <span id="pk-count" role="status"></span>
+   </div>
+   <div id="pk-scroll" tabindex="0" role="region" aria-label="当前题与讲解">
+    <div id="pk-meta"></div><h3 id="pk-question" tabindex="-1"></h3>
+    <div id="pk-options"></div><div id="pk-feedback" aria-live="polite"></div>
+   </div>
+   <div class="pk-footer"><button id="pk-back">上一题</button><button id="pk-show" class="primary">看口述答案</button><button id="pk-next">下一题</button></div>
+  </div>
+ </div>
+ <div id="pk-confirm" hidden><span id="pk-confirm-text"></span><button id="pk-cancel">取消</button><button id="pk-apply" class="primary">确定</button></div>
+ <div id="pk-alert" role="alert" hidden></div>
 </dialog>
 </body></html>

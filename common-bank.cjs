@@ -225,7 +225,7 @@ for (const entry of entries) {
     if(form) spokenForms.set(form, spokenForms.has(form)&&spokenForms.get(form)!==entry ? null : entry);
   }
   if (exactCase && !standaloneReferences.has(entry.id)) continue;
-  const prompts=[entry.question,...entry.aliases,subjectTerms[entry.id]||''].join(' ');
+  const prompts=[entry.question,...entry.aliases.filter(q=>q!==entry.spokenForm),subjectTerms[entry.id]||''].join(' ');
   const promptTerms=referenceTerms(prompts);
   const terms=referenceTerms(prompts+' '+entry.answer);
   for(const term of terms)documentFrequency.set(term,(documentFrequency.get(term)||0)+1);
@@ -696,6 +696,11 @@ function findCommonAnswer(question) {
 }
 function commonCitation(sourceId, sourceRevision) {
   const entry = bySource.get(sourceId);
+  // Old histories keep the full edition at v1. Only the 44 reviewed
+  // oral editions have a second valid citation for the same question ID.
+  if(sourceRevision===2&&entry?.pack==='core'&&entry.oral)
+    return {sourceId,sourceRevision,title:'公共题库 · '+entry.source+' · 口述短答',
+      location:{field:'answer'},text:entry.oral};
   if (!entry || sourceRevision !== revision) throw new Error('公共题号或资料版本不存在');
   return {sourceId, sourceRevision, title: '公共题库 · ' + entry.source,
     location: {field:'answer'}, text:entry.answer};
@@ -805,7 +810,7 @@ function routeAnswer(question, result, {conditions = {}, previous = [], uncertai
     if (harnessToolsQuestion.test(question.trim()))
       return {...result, decision:'direct', route:'公共题库快答', items,
         answer:'An agent harness checks whether a tool call is allowed, validates its arguments, runs the tool, and passes the result back to the model. If the call fails, the harness can retry or stop according to the configured rules.'};
-    if(modelAvailable===true && questionKey(question)!==questionKey(common.question) && mentionedDefinitionTerm(question)!=='harness')return {...result,decision:'retrieve',route:'参考公共题库生成',items};
+    if(modelAvailable===true && question!==common.spokenForm && questionKey(question)!==questionKey(common.question) && mentionedDefinitionTerm(question)!=='harness')return {...result,decision:'retrieve',route:'参考公共题库生成',items};
     return {...result,decision:'direct',route:'公共题库快答',answer:common.answer,items};
   }
   if(result.businessScenario&&result.decision!=='direct')return {...result,decision:'none',route:'模型生成',items:[]};

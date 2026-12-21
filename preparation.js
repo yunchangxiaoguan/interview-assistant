@@ -133,14 +133,21 @@ export function similarStudyQuestions(query, catalog, disabled = new Set()) {
     }
     return out;
   }
-  const goal=tokens(query.slice(0,600));
+  const phrase=query.slice(0,600);
+  const contract=/工具|接口|函数/u.test(phrase)&&/传什么|传哪些|传入|入参/u.test(phrase)&&/返回什么|返回值|出参/u.test(phrase);
+  const goal=tokens(phrase+(contract?' 输入输出 参数 返回值':''));
   if(!goal.size)return [];
   const freq=new Map(),records=[];
+  let ordinary=0;
   for(const row of catalog){
     if(disabled.has(row.id))continue;
-    const title=tokens([row.question,...row.aliases||[]].join(' '));
+    const title=tokens([row.question,...(row.aliases||[]).filter(s=>s!==row.spokenForm)].join(' '));
     const body=tokens([row.topic,row.answer,...(row.followups||[]).map(x=>x.question)].join(' '));
-    for(const term of title)freq.set(term,(freq.get(term)||0)+1);
+    // Calculations and quizzes should not dilute the ranking of standalone technical topics.
+    if(!row.choice){
+      ordinary++;
+      for(const term of title)freq.set(term,(freq.get(term)||0)+1);
+    }
     records.push({row,title,body});
   }
   const hits=[];
@@ -148,13 +155,20 @@ export function similarStudyQuestions(query, catalog, disabled = new Set()) {
     let score=0,keywords=0,rare=false;
     for(const term of goal){
       const count=freq.get(term)||0;
-      const weight=Math.log(1+records.length/(count+1));
+      const weight=Math.log(1+(ordinary||records.length)/(count+1));
       if(title.has(term)){
         score+=weight;keywords++;
         if(count<=12)rare=true;
       }else if(body.has(term))score+=weight*.24;
     }
+    if(row.spokenForm&&row.spokenForm===query.trim()){hits.push({row,score:10000});continue;}
     if(keywords<2&&!rare)continue;
+    if(row.choice){
+      // A single rare term is weak evidence for a worked example.
+      const exact=[row.question,...row.aliases||[]].includes(query.trim());
+      if(!exact&&(keywords<3||keywords<.28*title.size))continue;
+      if(exact)score+=100;
+    }
     // Allow short, focused questions to rank beside long scenario cards.
     hits.push({row,score:score/(1+.012*title.size)});
   }

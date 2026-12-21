@@ -1,11 +1,12 @@
 'use strict';
 
-const {chooseAnswer, classifyQuestion, catalog, findCommonAnswer} = require('./common-bank.cjs');
+const {chooseAnswer, classifyQuestion, catalog, findCommonAnswer, commonCitation} = require('./common-bank.cjs');
 const {createHash} = require('node:crypto');
 // Only the local study action may select a teaching example by ID. The client never provides its answer.
 const studyCards=new Map(catalog.filter(e=>e.kind==='knowledge').map(card=>[card.id,{
   ...card,studyRevision:createHash('sha256').update(JSON.stringify(card)).digest('hex')
 }]));
+const packIds=new Set(catalog.filter(row=>row.pack).map(row=>row.id));
 const studyCatalog=catalog.map(e=>studyCards.get(e.id)||e);
 function selectStudyPart(study,question,owner,disabled) {
   const card=studyCards.get(study?.id);
@@ -153,6 +154,11 @@ function routeQuestion(store, value, {lookup=true, spoken=false, modelAvailable,
   // Only the current profile's public ID preferences are needed in public-only mode.
   // Never take these from the renderer or query any personal text for this purpose.
   const disabledCommon=lookup?new Set(store.listDisabledCommon(profileId)):undefined;
+  // Pack exercises have their own ID-based switch. Turning one pack off
+  // must not suppress unrelated local explanations in another subject.
+  const packMatch=lookup?findCommonAnswer(question):null;
+  const blocked=disabledCommon&&([...disabledCommon].some(id=>!packIds.has(id))||
+    disabledCommon.has(packMatch?.id)||history.some(t=>disabledCommon.has(findCommonAnswer(t.content)?.id)));
   const study=trial&&lookup&&!spoken&&value.study ? selectStudyPart(value.study,question,profileId,disabledCommon) : null;
   // A lesson is a separate local lookup. Scoped or edited questions must use normal evidence.
   const freeLesson=trial&&lookup&&!spoken&&!previousInput.length&&!Object.values(applicable).some(Boolean)&&!value.confirmedProject&&
@@ -165,6 +171,17 @@ function routeQuestion(store, value, {lookup=true, spoken=false, modelAvailable,
   let result=lookup?chooseAnswer(topicQuestion,retrieved,{conditions:applicable,previous,uncertainTerm,modelAvailable,disabledCommon}):retrieved;
   if(retrieved.employerQuestion&&modelAvailable!==false){
     result={...retrieved,route:retrieved.items.length?'结合已核岗位资料生成':'模型生成'};
+  }
+  // Use the reviewed oral edition only after normal permissions and
+  // provenance checks. Its citation must match the displayed text exactly.
+  if(packMatch?.pack&&(question===packMatch.question||question===packMatch.spokenForm)&&(!validContext||!context.project)&&result.route==='公共题库快答'&&result.decision==='direct'&&
+    result.items.length===1&&result.items[0].sourceId==='common:'+packMatch.id&&!heard.length&&!mixed&&!employerQuestion){
+    if(packMatch.oral){
+      const citation=commonCitation(result.items[0].sourceId,2);
+      result={...result,answer:citation.text,items:[citation]};
+    }
+    return {question,topicQuestion,previous,result,scoped,applicable,resetConversation,
+      personalContext:false,topicChanged:!!(independent||retrieved.topicChanged||general&&value.conditions?.project)};
   }
   const drills=require('./oral-series.cjs');
   const interlude=lookup&&usePersonal&&validContext&&!independent&&!heard.length&&context.project&&
@@ -191,7 +208,7 @@ function routeQuestion(store, value, {lookup=true, spoken=false, modelAvailable,
     }
     if(!localReply&&!scoped&&!value.confirmedProject&&!Object.values(applicable).some(Boolean)&&
       !retrieved.personalIntent&&!retrieved.personalMetric&&!retrieved.mixedScenario&&!retrieved.items.length&&
-      !disabledCommon.size&&!drills.priorConstraint(history)){
+      !blocked&&!drills.priorConstraint(history)){
       const answer=support.lesson(question,publicHistory)||(!modelAvailable&&support.offlineLesson(question,publicHistory));
       if(answer)localReply={answer,items:[],route:'本地技术讲解'};
     }
@@ -253,7 +270,7 @@ function routeQuestion(store, value, {lookup=true, spoken=false, modelAvailable,
       const hit=resolvePublic({question,previous:history,disabledCommon});
       if(hit)planned={...hit,route:'公共知识卡 · 近义问法',personal:false};
     }
-    if((channel||safe&&scoped&&!value.confirmedProject&&!Object.values(value.conditions||{}).some(Boolean)&&!employerQuestion&&!heard.length&&!uncertainTerm)&&!workflow&&!disabledCommon.size&&!retrieved.exactConflict){
+    if((channel||safe&&scoped&&!value.confirmedProject&&!Object.values(value.conditions||{}).some(Boolean)&&!employerQuestion&&!heard.length&&!uncertainTerm)&&!workflow&&!blocked&&!retrieved.exactConflict){
       const base=planned||legacy;
       const weak=!base||/未覆盖|相近题|仅提示|经历待核/.test(base.route);
       const evidence=base?.items?.some(i=>i.kind==='qa'||!i.sourceId?.startsWith('common:'));
@@ -305,16 +322,16 @@ function routeQuestion(store, value, {lookup=true, spoken=false, modelAvailable,
      !catalog.some(card=>disabledCommon.has(card.id)&&[card.question,...(card.aliases||[]),...(card.followups||[]).map(x=>x.question)].some(t=>t?.trim()===question))&&
      !result.matchingLessons?.length&&!retrieved.items.some(i=>i.kind==='qa'&&i.score===1)){
     const active=validContext&&!independent&&!retrieved.topicChanged?context.project:undefined;
-    const review=usePersonal&&!heard.length&&!disabledCommon.size&&!result.items.some(i=>i.kind==='qa'||i.kind==='study')?
+    const review=usePersonal&&!heard.length&&!blocked&&!result.items.some(i=>i.kind==='qa'||i.kind==='study')?
       practiceTransfer(question,part=>routeQuestion(store,{question:part,profileId,sessionId:value.sessionId,usePersonal:true},
         {lookup:true,spoken,trial,practice:true,modelAvailable:false}).result,part=>store.companyEvidence(profileId,part))
         ??practiceMeasure(question,result):undefined;
-    const mixedDecision=!review&&!employerQuestion&&!heard.length&&!disabledCommon.size&&!result.needsProjectClarification&&!result.metricConflict&&
+    const mixedDecision=!review&&!employerQuestion&&!heard.length&&!blocked&&!result.needsProjectClarification&&!result.metricConflict&&
       !result.items.some(i=>!i.sourceId?.startsWith('common:'))?
       decisionAndResult(question,(part,personal)=>routeQuestion(store,{question:part,profileId,sessionId:value.sessionId,
         usePersonal:personal&&usePersonal,...(personal&&validContext?{context,previous}: {})},
         {lookup:true,spoken,trial,practice:true,modelAvailable:false}).result):undefined;
-    const canReason=!review&&!mixedDecision&&!disabledCommon.size&&!heard.length&&!result.metricConflict&&
+    const canReason=!review&&!mixedDecision&&!blocked&&!heard.length&&!result.metricConflict&&
       !result.exactConflict&&!result.needsProjectClarification&&!retrieved.metricConflict&&
       !result.items.some(i=>i.kind==='qa'||i.kind==='study'||/已确认|本人确认|口述稿|个人摘要/.test(i.evidenceType||''))&&
       !/公共题库快答|本卡讲稿|原稿/.test(result.route||'')&&
@@ -324,7 +341,7 @@ function routeQuestion(store, value, {lookup=true, spoken=false, modelAvailable,
       getIndex:()=>usePersonal?store.resumeEvidence?.(profileId):undefined,
       getCompany:q=>usePersonal?store.companyEvidence(profileId,q):[]}):undefined;
     const proposal=review??mixedDecision??inferred??draftPractice({question,history:retrieved.topicChanged?[]:history,result,active,
-      employer:employerQuestion,restricted:!!disabledCommon.size,index:()=>usePersonal?store.resumeEvidence?.(profileId):undefined});
+      employer:employerQuestion,restricted:!!blocked,index:()=>usePersonal?store.resumeEvidence?.(profileId):undefined});
     if(proposal){
       scoped=usePersonal&&proposal.project||undefined;
       if(scoped)applicable.project=scoped;else delete applicable.project;
@@ -346,7 +363,7 @@ function routeQuestion(store, value, {lookup=true, spoken=false, modelAvailable,
   if(lookup&&result.decision==='direct')result=finalAnswer(result,question);
   const personalContext=!!(result.personalIntent||scoped||applicable.project||result.items.some(i=>!i.sourceId?.startsWith('common:')));
   const opening=lookup&&modelAvailable===true&&!trial&&!study&&!heard.length&&!value.confirmedProject&&
-    !disabledCommon.size&&!retrieved.metricConflict&&!retrieved.exactConflict&&!retrieved.needsProjectClarification&&
+    !blocked&&!retrieved.metricConflict&&!retrieved.exactConflict&&!retrieved.needsProjectClarification&&
     !retrieved.mixedScenario&&!employerQuestion&&result.decision!=='direct'?
     require('./opening.cjs').prepareOpening({question,result,uncertainTerm,applicable,local:snapshot,history:retrieved.topicChanged?[]:history}):undefined;
   return {question,topicQuestion,previous,result,scoped,applicable,resetConversation,returnProject,uncertainTerm,personalContext,...(opening?{opening}:{}),

@@ -1,7 +1,7 @@
 {
   "name": "hm",
   "productName": "云长 AI",
-  "version": "0.13.1",
+  "version": "0.13.2",
   "private": true,
   "description": "云长 AI · 你的 AI 面试实战伙伴",
   "main": "main.cjs",

@@ -1,5 +1,6 @@
 import { mountStudio } from './studio.js';
-let studio;
+import { mountPacks } from './pack-practice.js';
+let studio, packs;
 import { CaptureSession, enhanceQuietSystemFrame } from './capture-session.js';
 import { projectDraft, resumeDrafts, trialSuggestions, similarStudyQuestions, personalQuestionKey } from './preparation.js';
 import { inspectResume } from './resume-evidence.js';
@@ -1037,6 +1038,7 @@ function currentBank(owner,epoch){
  return !!owner&&owner===profileId&&owner===$('profile').value&&epoch===bankEpoch;
 }
 function clearKnowledge(){
+ packs?.dismiss();
  bankEpoch++;personalRecords=disabledCommon=null;
  resetQAEditor();resetDocEditor();closeDrafts();resetBulk(true);closeTrial();
  $('doc-editor').open=$('qa-bulk').open=false;
@@ -1623,7 +1625,7 @@ function filteredCommon(){
  const choices=path?availableIds(path).map(id=>byId.get(id)).filter(Boolean):commonEntries;
  return choices.filter(entry=>(!theme||theme.ids.includes(entry.id))&&(!topic||topic===entry.topic)&&(!practiceOnly||entry.source.startsWith('通用模拟练习'))&&
   (!id||entry.id===Number(id))&&matches(entry.kind==='knowledge'?'knowledge':'qa',!disabledCommon.has(entry.id),
-   ['#'+entry.id,entry.topic,entry.source,entry.question,entry.answer,entry.focus,entry.tip,...(entry.aliases||[]),
+   ['#'+entry.id,entry.topic,entry.source,entry.question,entry.answer,entry.oral,entry.unit,entry.focus,entry.tip,...(entry.aliases||[]),
     ...(entry.followups||[]).flatMap(part=>[part.question,part.answer])]));
 }
 function showCommon(reset=false){
@@ -1666,7 +1668,7 @@ function showCommon(reset=false){
    const variants=personalRecords?.byQuestion.get(questionKey(part.question))||[],mine=variants.filter(unscopedQA);
    const study=isCard?{profileId,id:entry.id,revision:entry.studyRevision,turn}:undefined;
    const trial=safeButton('试问',()=>tryQuestion(part.question,study));
-   if(isCard&&!active){trial.disabled=true;trial.title='请先启用这张知识卡';}
+   if((isCard||entry.pack)&&!active){trial.disabled=true;trial.title='请先启用本题';}
    actions.append(trial,
     safeButton(mine.length?'编辑我的问答':'改为我的问答',()=>copyQuestion(entry,part)));
    if(part===entry)actions.append(safeButton('复制为笔记',()=>copyNote(entry)));
@@ -1678,6 +1680,7 @@ function showCommon(reset=false){
    return actions;
   }
   const mainAnswer=bankText('div','','bank-answer');
+  if(entry.oral)mainAnswer.append(bankText('p','口述短答　'+entry.oral,'pk-short'));
   mainAnswer.append(bankText('p',entry.answer),partActions(entry));
   if(path){
    mainAnswer.hidden=true;
@@ -2328,6 +2331,33 @@ function bindShortcutBar(){
  });
 }
 async function init(){
+  packs=mountPacks({
+   async read(){
+    if(phase!=='outside')throw Error('请先结束本场练习。');
+    const owner=profileId,epoch=bankEpoch;
+    if(!currentBank(owner,epoch))return;
+    const [entries,paths,disabled]=await Promise.all([commonEntries||call('common:list'),commonPaths||call('common:paths'),call('common:disabled',owner)]);
+    if(!currentBank(owner,epoch)||phase!=='outside')return;
+    const valid=()=>currentBank(owner,epoch)&&phase==='outside';
+    return {owner,name:$('profile').selectedOptions[0].textContent,entries,paths,disabled:new Set(disabled),valid,
+     async change(ids,enabled){
+      if(!valid())return;
+      await call('common:enable',{profileId:owner,ids,enabled});
+      if(!valid())return;
+      closeTrial(); await refreshCommon();
+     },
+     async browse(name){
+      if(!valid())return;
+      document.querySelector('[data-page=knowledge]').click();
+      $('common-bank').open=true;
+      await refreshCommon();
+      if(!valid()||!commonPaths)return;
+      clearFilters('common');$('common-path').value=name;showCommon(true);
+      $('common-heading').scrollIntoView({block:'start'});$('common-path').focus();
+     }
+    };
+   },notice
+  });
   showPage('prepare');setPhase('outside');syncPersonalControls();await refreshProfiles();
   const info=await call('app:info');
   windowsReview=info.platform==='win32';

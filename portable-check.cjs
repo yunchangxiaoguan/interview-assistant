@@ -275,12 +275,18 @@ async function run({app,win,store,dataPath,tray,trayMenu,settings}){
   assert.equal(publicAnswer.answer,publicAnswer.citations[0].text);
   assert.equal(publicAnswer.answerRoute,'公共题库快答');
   const checkedSources=[];
+  assert.match(harness.oral,/Harness.*运行/);
+  assert.ok(harness.oral.length<harness.answer.length);
   for(const entry of [mcp,harness,kvCache]){
     await put('question',entry.question);await click('ask');
-    await wait("document.getElementById('answer').textContent==="+JSON.stringify(entry.answer)+" && document.getElementById('answer-kind').textContent==='回答完成'");
+    await wait("document.getElementById('answer').textContent==="+JSON.stringify(entry.oral||entry.answer)+" && document.getElementById('answer-kind').textContent==='回答完成'");
     const row=store.listHistory(profile.id)[0];
     assert.equal(row.answerRoute,'公共题库快答');
     assert.equal(row.citations[0].sourceId,'common:'+entry.id);
+    assert.equal(row.answer,entry.oral||entry.answer);
+    assert.equal(row.citations[0].text,row.answer);
+    assert.equal(row.citations[0].sourceRevision,entry.oral?2:1);
+    assert.equal(require('./common-bank.cjs').commonCitation(row.citations[0].sourceId,1).text,entry.answer);
     assert.ok(row.citations[0].title.includes(entry.source));
     checkedSources.push(row.citations[0].sourceId);
   }

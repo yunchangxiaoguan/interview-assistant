@@ -5,8 +5,8 @@ const paths=require('../../practice-paths.json');
 const {catalog}=require('../../common-bank.cjs');
 const {similarStudyQuestions}=require('../../preparation.js');
 const ids=catalog.map(c=>c.id);
-const items=Object.fromEntries(catalog.map(({id,kind,question,aliases,answer,topic,tip,focus,followups,source})=>
- [id,{id,kind,question,aliases,answer,topic,tip,focus,followups,source}]));
+const items=Object.fromEntries(catalog.map(({id,kind,question,aliases,answer,topic,tip,focus,followups,source,oral,choice,spokenForm})=>
+ [id,{id,kind,question,aliases,answer,topic,tip,focus,followups,source,oral,choice,spokenForm}]));
 assert.equal(ids.length,Object.keys(items).length);
 for(const p of paths)for(const id of p.ids)assert.ok(items[id],'缺少练习条目 #'+id);
 const count=catalog.filter(c=>c.kind==='knowledge').length;

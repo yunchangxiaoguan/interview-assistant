@@ -25,7 +25,7 @@ dialog::backdrop{background:#0c292038;backdrop-filter:blur(3px)}
 #find-open .icon{width:16px}
 kbd{font:500 11px/1.5 "Segoe UI";color:var(--muted);margin:0}
 #find-open kbd{margin-left:auto;border:1px solid var(--line);border-radius:4px;padding:0 5px;background:var(--paper)}
-.nav,#drill-types button,#review-queue,#bank-jump{font-size:14px;border:0;padding:9px 12px;height:40px;gap:12px;flex:none;background:none;color:inherit;text-align:left;width:100%;border-radius:8px}
+.nav,#drill-types button,#review-queue,#pack-open,#bank-jump{font-size:14px;border:0;padding:9px 12px;height:40px;gap:12px;flex:none;background:none;color:inherit;text-align:left;width:100%;border-radius:8px}
 .app-sidebar nav,#drill-types,.side-section{display:grid;gap:3px}
 .nav .icon,#bank-jump>.icon{color:#60746b}
 .app-sidebar button:hover:not(:disabled){background:#e8efeb;color:var(--ink);border-color:#cfddd4}
@@ -296,7 +296,7 @@ body[data-session-state=running] :is(#work-mode,.session-status strong):before{b
  .app-sidebar{padding-bottom:9px}
  .brand-row{margin-block:0 5px}
  #find-open{margin-bottom:10px}
- .nav,#drill-types button,#review-queue,#bank-jump{height:35px;padding-block:6px}
+ .nav,#drill-types button,#review-queue,#pack-open,#bank-jump{height:35px;padding-block:6px}
  .side-section{margin-top:10px;padding-top:10px}
  .aside-bottom{padding-top:8px;gap:1px}.profile-row{padding-top:9px}
  #prepare.active{padding-block:26px 10px;gap:26px}
@@ -319,7 +319,7 @@ body[data-session-state=running] :is(#work-mode,.session-status strong):before{b
 @media(max-height:690px){
  body{--top:51px}
  .brand-icon{font-size:19px}
- .nav,#drill-types button,#review-queue,#bank-jump{height:30px;font-size:13px}
+ .nav,#drill-types button,#review-queue,#pack-open,#bank-jump{height:30px;font-size:13px}
  .side-section h2{margin-bottom:2px}
  .window-tools{display:flex;flex-wrap:wrap;gap:0 8px;padding-bottom:5px}
  .window-tools .tray-button{margin-bottom:0}

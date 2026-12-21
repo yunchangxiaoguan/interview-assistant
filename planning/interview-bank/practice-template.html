@@ -51,6 +51,7 @@ aside,article{overflow-wrap:anywhere}
 @media(max-width:760px){main{padding:0 12px 22px}header{padding:13px 0;font-size:12px}header strong{font-size:14px}.hero{display:block;padding:16px 18px}.hero label{margin-top:12px}select{width:100%}.layout{display:flex;flex-direction:column;align-items:stretch;gap:10px}article{padding:16px}h2{font-size:20px}aside{padding:10px}#list{max-height:126px}.hero p{font-size:14px}#guide{font-size:14px;margin:10px 2px}}
 @media print{aside,.controls,header,.hero label,footer{display:none}.hero,article{padding:0;color:black;background:white;border:none}.layout{display:block}body{background:white}}
 header strong{display:flex;align-items:center;gap:10px;color:#145c46}header svg{height:36px;width:36px}
+.choice-practice{display:grid;gap:9px;margin-block:16px}.choice-practice button{text-align:left;padding:11px;line-height:1.6;white-space:normal;justify-content:start}.choice-practice p{background:#e7f4ed;padding:12px;border-radius:9px;color:#114b39}
 </style></head><body><main>
 <header><strong>__BRAND_ICON__云长 AI · 大模型面试训练</strong><span>离线练习 · __VERSION__</span></header>
 <section class="hero"><div><h1>大模型应用开发 · 面试口答</h1><p>用一次报修请求串起 RAG、Agent 和上线评测。先独立回答，再核对每轮追问。</p></div><label>岗位与练习路线<select id="path"></select></label></section>
@@ -152,7 +153,23 @@ function render(){
   d.append(a);el('answers').append(d);
  }
  if(drafts.has(current))panel('看我的回答',drafts.get(current));
- panel(drafts.has(current)?'看老师原文':'看参考回答',record.answer);
+ if(record.oral)panel('看口述短答',record.oral);
+ if(record.choice&&!disabled.has(current)){
+  const quiz=make('div',''),choices=record.choice,order=[0,1,2,3];
+  for(let n=3;n>0;n--){const k=Math.floor(Math.random()*(n+1));[order[n],order[k]]=[order[k],order[n]];}
+  for(const [j,oi] of order.entries()){
+   const b=make('button','ABCD'[j]+'　'+choices.options[oi]);b.type='button';
+   b.onclick=()=>{
+    for(const x of quiz.children)x.disabled=true;
+    const msg=make('p',(oi===0?'选对了':'选错了')+'，正确选项是 '+ 'ABCD'[order.indexOf(0)]+'。'+choices.reasons[oi]);
+    msg.setAttribute('role','status');quiz.append(msg);
+    for(const [k,i] of order.entries())panel('解析 '+ 'ABCD'[k]+' · '+(i===0?'正确':'易错'),choices.reasons[i]);
+   };
+   quiz.append(b);
+  }
+  quiz.className='choice-practice';el('answers').append(quiz);
+ }
+ panel(drafts.has(current)?'看老师原文':record.oral?'看详细讲解':'看参考回答',record.answer);
  for(const [i,q] of (record.followups||[]).entries())panel('追问 '+(i+1)+'　'+q.question,q.answer);
  el('task').textContent='动手练　'+(record.tip||'把题设换一个条件再回答。说清哪一步要改，哪一步仍然成立。');
 }
