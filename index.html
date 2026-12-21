@@ -7,9 +7,10 @@
 <main><header><div><h1 id="page-title">面试准备</h1></div><label class="window-opacity" hidden>窗口不透明度 <select class="window-opacity-choice"></select></label><div class="protection" id="protection">正在检查窗口保护</div></header>
 <div id="notice" role="status" class="notice" hidden></div>
 <section id="prepare" class="page active" aria-label="面试准备">
-<div class="prep-section"><h2>面试资料</h2><p>当前使用 <span id="prep-profile">我的资料</span> 的知识库和问答。</p><button id="prep-resume-import">导入简历并整理</button> <button id="prep-trial">试问一题</button></div>
+<div class="prep-section"><h2>面试资料</h2><p>当前人物：<span id="prep-profile">我的资料</span></p><label class="personal-control"><input type="checkbox" id="prep-use-personal" aria-describedby="prep-personal-hint" checked> 按需参考个人资料</label><p class="muted" id="prep-personal-hint">从下次提交起生效，试问和面试使用同一设置。</p><div class="prep-personal-actions"><button id="prep-resume-import">导入简历并整理</button> <button id="prep-trial">试问一题</button></div></div>
 <div class="prep-section"><h2>技术定制</h2><div class="conditions"><label>适用项目<input id="condition-project" placeholder="可选，如知识库问答系统"></label><label>技术版本<input id="condition-version" placeholder="可选，如 Python 3.12"></label></div></div>
-<div class="prep-section"><h2>提问方式</h2><label><input type="checkbox" id="session-manual"> 仅手动输入问题</label><p class="muted">默认听取电脑播放的对方声音。开始面试后，保持「自动提问」勾选，对方问完就会出答案。只想打字练习时再勾选此项。</p></div>
+<div class="prep-section"><h2>提问方式</h2><label><input type="checkbox" id="session-manual"> 仅手动输入问题</label><p class="muted">默认听取电脑播放的对方声音。开始面试后，保持「自动提问」勾选，对方问完就会出答案。只想打字练习时再勾选此项。</p>
+<div id="coach-option" hidden><label><input type="checkbox" id="session-coach" aria-describedby="coach-hint"> 先答后看</label><p id="coach-hint" class="muted">手动文字题先口答，再揭示参考答案并自评。不录音，问答照常保留在本机，返回准备页即清空自评。</p></div></div>
 <footer class="prep-footer"><button id="enter-meeting" class="primary">前往面试</button><p class="muted">进入面试页后，点击「开始面试」开始本场。</p><p class="muted open-shortcut" hidden></p></footer>
 </section>
 <section id="workspace" class="page" aria-label="面试现场">
@@ -18,25 +19,73 @@
 <section class="question-panel"><h2>本场问题</h2><div id="question-list" aria-label="按题名回看"></div><div class="answer-navigation"><button id="answer-prev" disabled>上一题</button><span id="answer-position" class="muted"></span><button id="answer-next" disabled>下一题</button><button id="answer-latest" disabled>最新</button></div><label class="pin-control"><input type="checkbox" id="pin-answer"> 固定当前答案</label></section>
 <div class="answer-column">
 <article class="answer-card"><div class="section-head"><h2>当前回答</h2><span id="answer-kind" class="tag">等待提问</span></div>
-<div id="answer-question" class="answer-question"></div><div id="answer" class="answer-text">开始面试后，在下方输入问题，或听取系统声音。</div><div id="project-choices" aria-label="选择本题项目" hidden></div>
-<details id="answer-details" hidden><summary>查看回答来源与详情</summary><div id="answer-project" class="muted"></div><div id="citations" class="citations"></div><div id="answer-source" class="muted"></div><div id="timing" class="muted"></div></details></article>
+<div class="answer-question-row"><div id="answer-question" class="answer-question"></div><button type="button" id="answer-retry-current" hidden>按当前设置重答</button></div>
+<div id="coach-prompt" hidden><strong>先试着说一遍</strong><p>先说结论，再解释理由或做法，最后用一句话收尾。</p>
+<button type="button" class="primary" id="coach-reveal" aria-controls="answer answer-details" disabled>我说完了，查看参考答案</button></div>
+<div id="spoken-guide" hidden><span id="spoken-label"></span><button id="spoken-toggle" type="button" aria-controls="answer" aria-expanded="true">收起参考</button></div>
+<div id="answer" class="answer-text" tabindex="-1">开始面试后，在下方输入问题，或听取系统声音。</div><div id="project-choices" aria-label="选择本题项目" hidden></div>
+<details id="answer-details" hidden><summary>查看回答来源与详情</summary><div id="answer-project" class="muted"></div><div id="citations" class="citations"></div><div id="answer-source" class="muted"></div><div id="answer-personal" class="muted"></div><div id="answer-offline-reason" class="muted" hidden></div><div id="timing" class="muted"></div></details></article>
 <div class="composer"><div id="images" class="images"></div>
 <div class="entry-row"><label class="sr-only" for="question">当前问题</label><textarea id="question" rows="1" placeholder="输入或修正问题…"></textarea><button id="ask" class="primary" title="发送并生成回答">发送</button></div>
-<div class="composer-actions"><label><input id="followup" type="checkbox" checked> 关联上文</label><button id="clear-context">新话题</button><button id="answer-cancel">停止生成</button><details class="capture-tools"><summary>截图提问</summary><div><select id="display" aria-label="截图显示器"></select><button id="capture-region">框选截图</button><button id="capture-screen">整屏截图</button><button id="recognize-images" disabled>仅识别题干</button><p class="hint">截图先在本地预览；识别或发送时提交，最多 4 张。</p></div></details></div></div>
+<div class="composer-actions"><label class="personal-control"><input id="workspace-use-personal" type="checkbox" checked> 按需参考个人资料</label><label><input id="followup" type="checkbox" checked> 关联上文</label><button id="clear-context">新话题</button><button id="answer-cancel">停止生成</button><details class="capture-tools"><summary>截图提问</summary><div><select id="display" aria-label="截图显示器"></select><button id="capture-region">框选截图</button><button id="capture-screen">整屏截图</button><button id="recognize-images" disabled>仅识别题干</button><p class="hint">截图先在本地预览；识别或发送时提交，最多 4 张。</p></div></details></div></div>
 <p id="review-indicator" class="muted" role="status" hidden></p>
 <footer class="meeting-footer"><span class="session-status"><strong id="session-label">未开始</strong><time id="session-clock">00:00</time></span><button class="primary" id="audio-start">开始面试</button><button id="recording-now" class="primary" hidden>导出本场录音</button><button id="review-now" hidden>导出复盘包</button><button id="audio-end" disabled>结束面试</button><button id="audio-pause" disabled>暂停</button><button id="type-instead" hidden>本场改用打字</button></footer></div>
-<section class="transcript-card"><div class="section-head"><h2>实时转写</h2><label><input id="auto-question" type="checkbox" checked> 自动提问</label></div><button type="button" id="transcript-latest" aria-controls="transcripts" disabled>回到最新转写 ↓</button><div id="transcripts" class="transcripts" tabindex="0" role="region" aria-label="实时转写记录"><p class="muted" id="transcript-empty">开始后，对方的发言将出现在这里。</p></div>
+<aside id="coach-panel" hidden>
+<h2>本场学员自评</h2>
+<p id="coach-summary" role="status"></p>
+<p class="muted">只记录学员自己的判断。软件答案是否正确，需另行核对。</p>
+<div id="coach-score" role="group" aria-labelledby="coach-score-heading" hidden>
+<h3 id="coach-score-heading">刚才这道题，我能说到哪一步？</h3>
+<button type="button" id="coach-independent" aria-pressed="false">自己独立说出</button>
+<button type="button" id="coach-assisted" aria-pressed="false">提示后补齐</button>
+<button type="button" id="coach-repeat" aria-pressed="false">仍需练习</button>
+<p id="coach-next" role="status" hidden></p><p class="muted">可重新选择，每次重答单独计一次。</p></div>
+<p class="muted">本场不录音。返回准备页后清空自评。</p></aside>
+<section class="transcript-card" id="transcript-panel"><div class="section-head"><h2>实时转写</h2><label><input id="auto-question" type="checkbox" checked> 自动提问</label></div><button type="button" id="transcript-latest" aria-controls="transcripts" disabled>回到最新转写 ↓</button><div id="transcripts" class="transcripts" tabindex="0" role="region" aria-label="实时转写记录"><p class="muted" id="transcript-empty">开始后，对方的发言将出现在这里。</p></div>
 <div class="source-panel"><h3>选择声音来源</h3><label><input type="checkbox" id="source-system" checked> 系统声音</label><div class="levels"><meter aria-label="系统音量" id="system-level" min="0" max="1" value="0"></meter><span id="system-ready">未采集</span><button type="button" id="volume-mixer" hidden title="打开 Windows 音量混合器，调整会议软件的播放音量">调会议音量</button></div>
 <div id="quiet-boost-control" hidden><label><input type="checkbox" id="quiet-boost" aria-describedby="quiet-boost-status" checked> 小声增强</label> <small class="muted" id="quiet-boost-status"></small></div>
 <div id="dialect-control" hidden><button type="button" id="dialect-retry" aria-describedby="dialect-status" disabled>口音重听本句</button> <small class="muted" id="dialect-status" role="status"></small></div>
 <label><input type="checkbox" id="source-mic"> 我的麦克风</label><div class="levels"><meter aria-label="麦克风音量" id="mic-level" min="0" max="1" value="0"></meter><span id="mic-ready">未采集</span></div><div id="review-options" hidden><label><input type="checkbox" id="review-save"> 在本机保存本场录音和逐字稿</label><label><input type="checkbox" id="review-offline"> 仅录音，关闭本场云端转写</label><small id="review-start-note"></small></div><div id="audio-status" class="muted">未开始采集</div><div id="asr-status" class="muted">识别服务待连接</div></div></section>
 </div>
 </section>
-<section id="knowledge" class="page"><div class="section-head"><div><h2>个人资料与原答案</h2><p class="muted">导入本人简历，核对个人摘要和项目卡，再试问检查答案来源。</p></div><div><button id="resume-import" class="primary">导入简历并整理</button> <button id="doc-import">导入其他资料</button> <button id="open-trial">试问一题</button></div></div>
-<details id="common-bank"><summary>公共技术题库</summary><label>查题<input id="common-filter" type="search" placeholder="题目、技术名词或来源题号"></label><div id="common-results" class="record-list"></div></details>
+<section id="knowledge" class="page"><div class="section-head"><div><h2>个人资料与原答案</h2><p class="muted" id="knowledge-mode"></p></div><div class="bank-actions"><button id="resume-import" class="primary">导入简历并整理</button><button id="doc-import">导入其他资料</button><button id="open-trial">试问一题</button></div></div>
+<details id="common-bank"><summary id="common-heading">公共技术题库 · 内置知识与问答　｜　大模型应用开发主线</summary>
+<div class="study-banner">
+ <div><strong>大模型应用开发</strong><span>16 道核心题 · 4 道跨岗位加练 · 每题两轮追问</span></div>
+ <div class="bank-actions"><button id="common-main" class="primary" disabled>回到应用开发主线</button><button id="common-all" disabled>查全部内容</button></div>
+</div>
+<div id="common-stages" hidden>
+ <div class="bank-actions" id="common-stage-buttons" aria-label="按项目环节练习"></div>
+ <label><input type="checkbox" id="common-core">只练核心题</label>
+</div>
+<p class="hint">已启用的问答可参与答题，关闭个人资料后也能用。知识卡用于手动练习，点主问或追问旁的「试问」可查看本卡讲稿。匹配的个人原稿优先，另设项目或版本时按条件查找。启停只影响当前人物，停用后仍可展开看原版和另存。</p>
+<p class="hint">改写后保存为个人问答，开启个人资料才可使用。停用个人版本可再用已启用的原版问答。</p>
+<div class="bank-filters">
+ <label class="bank-theme">岗位与练习路线<select id="common-path" aria-describedby="common-prompt"><option value="">全部内容</option></select></label>
+ <label class="bank-search">查题<input id="common-filter" type="search" placeholder="题目、答案、专题、来源或 #编号"></label>
+ <label class="bank-theme">备考主题<select id="common-theme" aria-describedby="common-prompt"><option value="">全部主题</option></select></label>
+ <label>专题<select id="common-topic"><option value="">全部专题</option></select></label>
+ <label>类型<select id="common-kind"><option value="">全部类型</option><option value="qa">问答</option><option value="knowledge">知识卡</option></select></label>
+ <label>状态<select id="common-status"><option value="">全部状态</option><option value="enabled">已启用</option><option value="disabled">已停用</option></select></label>
+</div>
+<div class="bank-actions"><button id="common-near" disabled>找相近题</button><span class="hint">可粘贴面试官原话，在已启用的内置内容中找相似问法。</span></div>
+<div id="common-similar" role="status" hidden></div>
+<p id="common-prompt" role="status" hidden></p>
+<div class="bank-actions">
+ <button id="common-practice" aria-pressed="false">通用模拟练习</button><button id="common-reset">重置筛选</button>
+ <button id="common-enable" disabled>启用筛选结果</button><button id="common-disable" disabled>停用筛选结果</button>
+</div>
+<p id="common-count" role="status"></p>
+<div id="common-results" class="record-list" tabindex="0" role="region" aria-label="内置知识与问答"></div></details>
 <section id="draft-panel" hidden class="editor" aria-labelledby="draft-heading">
 <h3 id="draft-heading">核对个人资料</h3><p id="draft-source" class="hint"></p>
+<details id="draft-evidence" hidden>
+<summary><strong>简历证据检查</strong><span id="draft-evidence-summary"></span></summary>
+<p id="draft-evidence-note" class="hint"></p>
+<div id="draft-evidence-list" role="region" tabindex="0" aria-label="分项目核对原句"></div>
+</details>
 <div class="knowledge-grid"><div><label>导入原文<textarea id="draft-original" rows="12" readonly></textarea></label>
+<p id="draft-location" role="status"></p>
 <p id="draft-project-hint" class="hint">选中一个项目的原文再新建项目卡，所选文字会带入正文。也可以直接新建空卡。</p><button id="draft-add-project">新建项目卡</button></div>
 <div><label>选择摘要或项目卡<select id="draft-select"></select></label><label>资料标题<input id="draft-title" maxlength="300"></label>
 <p class="hint">项目卡标题保留序号，可在名称后加「｜别名」。正文写目标、本人职责和有依据的结果。</p>
@@ -44,20 +93,39 @@
 <button id="draft-save">确认并保存这条</button> <button id="draft-save-trial" class="primary">确认保存并试问</button> <button id="draft-close">关闭</button></div></div></section>
 <section id="trial-panel" class="editor" hidden aria-labelledby="trial-heading">
 <div class="section-head"><h3 id="trial-heading">本地试问</h3><button id="trial-close">关闭试问</button></div>
-<p class="hint">沿用面试准备中的适用条件。试问只查看本地答案、引用和待补信息。</p>
+<p id="trial-personal" class="hint">按需参考个人资料已开启。试问只查看本地结果。</p>
 <div id="trial-suggestions" aria-label="建议试问题目"></div>
 <form id="trial-form"><label>输入问题<textarea id="trial-question" rows="2" maxlength="8000" required></textarea></label>
 <div><button id="trial-submit" class="primary" type="submit">查看本地结果</button> <button id="trial-new-topic" type="button">新话题</button></div></form>
 <div id="trial-result" class="record-list" aria-live="polite"></div>
 <div id="trial-alias" hidden><label>已有个人问答 <select id="trial-alias-target"></select></label> <button id="trial-alias-edit">将本题填为待确认的同义问法</button></div>
 </section>
-<div class="knowledge-grid"><div><div class="section-head"><h3>资料与问答</h3><button id="refresh-knowledge">刷新</button></div><div id="knowledge-list" class="record-list"></div><div class="backup-actions"><button id="backup-export">备份资料</button><button id="backup-import">恢复为新人物</button></div></div><div class="editor"><div class="section-head"><h3 id="editor-title">新建问答对</h3><button id="open-qa-bulk" type="button" aria-controls="qa-bulk">批量录入</button><button id="reset-editor">清空编辑</button></div><form id="qa-form"><label>问题<textarea id="qa-question" rows="2" required></textarea></label><label>原答案<textarea id="qa-answer" rows="7" required></textarea></label><div class="conditions"><label>适用项目<input id="qa-project"></label><label>适用技术版本<input id="qa-version"></label></div><label>已核对的同义问法（每行一个）<textarea id="qa-aliases" rows="2"></textarea></label><label><input id="qa-confirm" type="checkbox"> 我已确认这些问法含义和条件一致</label><button class="primary" type="submit">保存问答</button></form><details id="qa-bulk"><summary>批量录入问答</summary>
+<div class="knowledge-grid"><div><div class="section-head"><h3>资料与问答</h3><div class="bank-actions"><button id="knowledge-reset">重置筛选</button><button id="refresh-knowledge">刷新</button></div></div>
+<div class="bank-filters">
+ <label class="bank-search">查找个人内容<input id="knowledge-filter" type="search" placeholder="标题、正文、问答、项目或来源"></label>
+ <label>类型<select id="knowledge-kind"><option value="">全部类型</option><option value="qa">问答</option><option value="document">资料</option></select></label>
+ <label>状态<select id="knowledge-status"><option value="">全部状态</option><option value="enabled">已启用</option><option value="disabled">已停用</option></select></label>
+</div>
+<p id="knowledge-count" role="status">点「刷新」查看当前人物的资料与问答。</p>
+<div id="knowledge-list" class="record-list" tabindex="0" role="region" aria-label="个人资料与问答"></div>
+<div class="backup-actions"><button id="backup-export">备份资料</button><button id="backup-import">恢复为新人物</button></div></div>
+<div class="editor"><div class="section-head"><h3 id="editor-title">新建问答对</h3><div class="bank-actions"><button id="open-qa-bulk" type="button" aria-controls="qa-bulk">批量录入</button><button id="reset-editor">清空编辑</button></div></div>
+<div id="qa-prep" hidden>
+<label>提前准备本人的常见追问<select id="qa-topic"><option value="">选一个问题，核对后再保存</option></select></label>
+<p class="hint">只填本人愿意提供的事实。选题会列出相近问法，含义不一致请删掉。项目题请填写适用项目，练习时选同一个项目条件。</p>
+</div>
+<p id="qa-note" class="hint"></p>
+<form id="qa-form"><label>问题<textarea id="qa-question" rows="2" required></textarea></label><label>原答案<textarea id="qa-answer" rows="7" required></textarea></label><div class="conditions"><label>适用项目<input id="qa-project"></label><label>适用技术版本<input id="qa-version"></label></div><label>已核对的同义问法（每行一个）<textarea id="qa-aliases" rows="2"></textarea></label><label><input id="qa-confirm" type="checkbox"> 我已确认这些问法含义和条件一致</label><button id="qa-save" class="primary" type="submit">保存问答</button></form><details id="qa-bulk"><summary>批量录入问答</summary>
 <label>粘贴 Excel 的问题、答案两列，或按下例粘贴多条问答<textarea id="qa-paste" rows="5" maxlength="1000000" placeholder="问：什么是缓存？&#10;答：把常用结果暂存起来。"></textarea></label>
 <button id="qa-preview" type="button">预览粘贴内容</button>
 <label>或选择 JSON / CSV 文件<input type="file" id="qa-file" accept=".json,.csv"></label>
 <p class="hint">JSON 用 question 和 answer 字段。CSV 首行写 question,answer，可加 project、technologyVersion、role。导入后可逐题添加别名。</p>
 <p id="qa-bulk-summary" role="status"></p><div id="qa-bulk-rows" class="record-list"></div>
-<button id="qa-commit" class="primary" type="button" hidden>确认导入</button></details><details><summary>粘贴文本资料</summary><form id="doc-form"><label>标题<input id="doc-title" required></label><label>正文<textarea id="doc-text" rows="6" required></textarea></label><button type="submit">保存资料</button></form></details></div></div></section>
+<button id="qa-commit" class="primary" type="button" hidden>确认导入</button></details>
+<details id="doc-editor"><summary id="doc-heading">粘贴文本资料</summary>
+<p id="doc-note" class="hint"></p>
+<form id="doc-form"><label>标题<input id="doc-title" maxlength="300" required></label><label>正文<textarea id="doc-text" rows="8" maxlength="200000" required></textarea></label>
+<div class="bank-actions"><button id="doc-save" type="submit" class="primary">保存资料</button><button id="doc-reset" type="button">清空资料编辑</button></div></form></details></div></div></section>
 <section id="history" class="page" aria-label="面试记录">
 <div class="history-filters">
  <label>面试场次<select id="history-session" disabled><option value="">全部问答</option></select></label>
@@ -81,6 +149,7 @@
 <div id="history-content">
  <section id="history-transcript" aria-labelledby="history-transcript-title" hidden>
   <h2 id="history-transcript-title">双方转写</h2>
+  <p class="muted">先勾选本场自己的麦克风片段，再到对应题目点「存为我的问答」。不勾选时沿用助手参考回答。搜索和切换场次会清空勾选。</p>
   <div id="history-lines"></div>
  </section>
  <section id="history-questions" aria-labelledby="history-questions-title">
@@ -90,5 +159,5 @@
   <div id="history-list" class="record-list"></div>
  </section>
 </div></section>
-<section id="settings" class="page"><div class="settings-layout"><form id="settings-form" class="editor"><h2>文本回答</h2><p id="key-status" class="muted"></p><label>接口地址<input id="base-url" type="url" required placeholder="https://api.deepseek.com"></label><label>模型 ID<input id="model" required placeholder="deepseek-flash"></label><label>替换密钥（留空保留当前配置）<input id="api-key" type="password" autocomplete="off"></label><h2>语音识别</h2><p class="muted" id="asr-key-status"></p><label>语音识别模型<select id="asr-model" required></select></label><label>百炼北京业务空间地址<input id="asr-base-url" type="url" placeholder="https://ws-你的业务空间.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"></label><label>替换百炼密钥（留空保留当前密钥）<input id="asr-key" type="password" autocomplete="off"></label><h2>截图识题</h2><p class="muted">需配置支持图片的模型；文本模型不自动当作视觉模型。</p><label>图像服务接口地址<input id="vision-base-url" type="url"></label><label>图像模型 ID<input id="vision-model"></label><label>图像服务密钥<input id="vision-key" type="password" autocomplete="off"></label><button type="submit" class="primary">保存服务配置</button></form><div class="settings-notes"><h2>当前验证范围</h2><p>窗口已请求系统内容保护。腾讯会议、飞书、截图与录屏工具的实际效果需分别在接收端验证，不能仅凭此标志判断。</p><p>声音采集不等于问题识别。采集首帧、电平与云端识别状态分别显示。</p><p>文字回答的计时从提交开始；它不是从对方说完问题开始的完整语音延迟。</p><p>备份包含人物、资料和问答，不含密钥、服务设置与历史记录。</p><h3>本地数据位置</h3><p id="data-path" class="path"></p></div></div></section>
+<section id="settings" class="page"><div class="settings-layout"><form id="settings-form" class="editor"><h2>文本回答</h2><p id="key-status" class="muted"></p><label>接口地址<input id="base-url" type="url" required placeholder="https://api.deepseek.com"></label><label>模型 ID<input id="model" required placeholder="deepseek-flash"></label><label>替换密钥（留空保留当前配置）<input id="api-key" type="password" autocomplete="off"></label><h2>语音识别</h2><p class="muted" id="asr-key-status"></p><label>语音识别模型<select id="asr-model" required></select></label><label>百炼北京业务空间地址<input id="asr-base-url" type="url" placeholder="https://ws-你的业务空间.cn-beijing.maas.aliyuncs.com/compatible-mode/v1"></label><label>替换百炼密钥（留空保留当前密钥）<input id="asr-key" type="password" autocomplete="off"></label><h2>截图识题</h2><p class="muted" id="vision-key-status"></p><label>图像服务接口地址<input id="vision-base-url" type="url"></label><label>图像模型 ID<input id="vision-model"></label><label>图像服务密钥<input id="vision-key" type="password" autocomplete="off"></label><button type="submit" class="primary">保存服务配置</button></form><div class="settings-notes"><h2>服务检测</h2><p>使用已保存的配置。向 DeepSeek 发送固定算式，向百炼北京业务空间发送测试图和约 5 秒合成语音。可能产生少量费用。不会使用你的屏幕、麦克风、简历或面试记录。</p><button id="check-services" type="button" class="primary">检测已保存服务</button><p id="service-results" role="status" aria-live="polite"></p><h2>当前验证范围</h2><p>窗口已请求系统内容保护。腾讯会议、飞书、截图与录屏工具的实际效果需分别在接收端验证，不能仅凭此标志判断。</p><p>声音采集不等于问题识别。采集首帧、电平与云端识别状态分别显示。</p><p>文字回答的计时从提交开始；它不是从对方说完问题开始的完整语音延迟。</p><p>备份包含人物、资料和问答，不含密钥、服务设置与历史记录。</p><h3>本地数据位置</h3><p id="data-path" class="path"></p></div></div></section>
 </main><dialog id="end-dialog" aria-labelledby="end-title"><h2 id="end-title">结束本场面试？</h2><p>结束后停止计时。本场已完成的回答可在面试记录中回看。</p><div class="dialog-actions"><button id="end-dismiss" autofocus>继续面试</button><button id="end-confirm">结束面试</button></div></dialog><dialog id="image-dialog"><button id="image-close">关闭预览</button><img id="image-preview" alt="截图放大预览"></dialog><dialog id="profile-dialog"><form id="profile-form"><h2>新建人物资料</h2><label>人物名称<input id="profile-name" maxlength="100" required></label><div><button type="button" id="profile-dismiss">取消</button> <button class="primary" type="submit">创建</button></div></form></dialog><script type="module" src="ui.js"></script></body></html>

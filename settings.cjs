@@ -2,12 +2,13 @@ const fs = require('node:fs');
 const { DEFAULT_BASE, DEFAULT_MODEL, validateBase } = require('./providers.cjs');
 const { resolveASRURL, DEFAULT_ASR_MODEL, ASR_MODELS, validateASRModel } = require('./asr.cjs');
 
-function openSettings(file, safeStorage) {
+function openSettings(file, safeStorage, {offlinePractice=false}={}) {
   let data = {};
-  if (fs.existsSync(file)) data = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (file && fs.existsSync(file)) data = JSON.parse(fs.readFileSync(file, 'utf8'));
   let environmentVisionBase='';
   try { const u=new URL(process.env.DASHSCOPE_BASE_URL);if(u.protocol==='https:' && /^ws-[a-z0-9]+\.cn-beijing\.maas\.aliyuncs\.com$/.test(u.hostname))environmentVisionBase=validateBase(u.href); } catch {}
   function key(name) {
+    if(offlinePractice)return '';
     if (data[name]) return safeStorage.decryptString(Buffer.from(data[name], 'base64'));
     // Only use provider-named environment secrets on their established host.
     if (name === 'apiKey' && new URL(data.baseURL || DEFAULT_BASE).origin === DEFAULT_BASE) return process.env.DEEPSEEK_API_KEY || '';
@@ -24,9 +25,12 @@ function openSettings(file, safeStorage) {
       asrBaseURL:data.asrBaseURL || process.env.DASHSCOPE_BASE_URL || '',
       visionBaseURL:data.visionBaseURL || environmentVisionBase, visionModel:data.visionModel || (environmentVisionBase?'qwen3.8-omni-flash':''),
       keyConfigured:!!key('apiKey'), asrKeyConfigured:!!key('asrKey'), visionKeyConfigured:!!key('visionKey'),
-      keySource:data.apiKey ? '本机加密配置' : (key('apiKey') ? 'DEEPSEEK_API_KEY' : '未配置') }; },
+      ...(offlinePractice?{offlinePractice:true}:{}),
+      keySource:offlinePractice?'离线练习，已停用云端':data.apiKey ? '本机加密配置' : (key('apiKey') ? 'DEEPSEEK_API_KEY' : '未配置') }; },
     secrets() { return { ...this.get(), apiKey:key('apiKey'), asrKey:key('asrKey'), visionKey:key('visionKey') }; },
     save(value) {
+      if(offlinePractice)throw Error('离线练习不读取或修改模型密钥。');
+      if (!file) throw new Error('检测模式下不能保存设置');
       if (!value || typeof value !== 'object') throw new Error('设置格式不正确');
       const next = { ...data };
       next.baseURL = validateBase(value.baseURL);

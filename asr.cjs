@@ -1,4 +1,5 @@
 'use strict';
+const {networkCode,httpCode,messages:serviceHints}=require('./service-errors.cjs');
 const { randomUUID } = require('node:crypto');
 const MAX_FRAME_SAMPLES = 1600; // 100 ms at 16 kHz
 const MAX_FRAME_BYTES = MAX_FRAME_SAMPLES * 2;
@@ -291,13 +292,17 @@ function createASR({ apiKey = process.env.DASHSCOPE_API_KEY,
     });
     task.ws.on('unexpected-response', (_request, response) => {
       const code = response.statusCode;
-      if (code === 401 || code === 403) {
-        fail(task, `ASR_HTTP_${code}`, code === 401 ? '识别鉴权失败，请核对北京业务空间和 API 密钥' : '识别服务拒绝访问，请核对业务空间和模型权限');
+      response.resume?.();
+      if (Number.isInteger(code)&&code>=400&&code<600) {
+        fail(task, 'ASR_HTTP_'+code, '识别服务返回 HTTP '+code+'。'+serviceHints[httpCode(code)]);
       } else {
         fail(task, 'ASR_CONNECTION_ERROR', '识别连接未建立，请检查北京业务空间地址及服务状态');
       }
     });
-    task.ws.on('error', () => fail(task, 'ASR_CONNECTION_ERROR', '识别连接失败，请检查凭据、地域、网络及服务权限'));
+    task.ws.on('error', error => {
+      const issue=networkCode(error);
+      fail(task,issue?'ASR_'+issue:'ASR_CONNECTION_ERROR',issue?serviceHints[issue]:'识别连接失败，请检查业务空间地址和网络状态');
+    });
     task.ws.on('close', () => {
       task.finishClose?.(false);
       fail(task, 'ASR_DISCONNECTED', '识别连接已断开，请重新开始');

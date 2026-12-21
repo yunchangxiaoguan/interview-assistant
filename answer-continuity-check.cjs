@@ -17,7 +17,8 @@ exports.run = async ({app, win, store, settings}) => {
   requests.set(question,{messages,res});
  });
  const secrets=settings.secrets;
- const out=path.join(__dirname,'artifacts','answer-continuity-check.json');
+ const arg=process.argv.find(x=>x.startsWith('--self-test-output='));
+ const out=arg?path.resolve(arg.slice('--self-test-output='.length)):path.join(app.isPackaged?app.getPath('userData'):path.join(__dirname,'artifacts'),'answer-continuity-check.json');
  const js=code=>win.webContents.executeJavaScript(code,true), q=JSON.stringify;
  const get=id=>`document.getElementById(${q(id)})`;
  const text=id=>js(`${get(id)}.textContent`);

@@ -4,13 +4,15 @@ const speechVerb = /^(?:(?:简单|简要|具体|详细|深入|重点)(?:地|一�
 const exampleRequest = /^举(?:一个|个|一些|几个|些)([^，,。！？!?]{0,80}?)(?:例子|案例|实例)/;
 const introduction = /^(?:做(?:个|一个)?(?:简单的)?自我介绍|自我介绍(?:一下|下|吧|$))/;
 // Remove only complete conversational openers; a technical question mentioning audio is still a question.
-const opener = /^(?:你好|您好|(?:好的|好嘞|嗯|好|对|是的|行|哦|呃)+(?:啊|呀)?|喂|(?:现在)?(?:(?:你|您)(?:这边|那边)?)?(?:现在)?(?:能不能|能|可以)(?:听到|听见|听清楚|听清)(?:我(?:这边)?(?:的声音|说话)?|声音)?(?:了)?(?:吗|么|嘛)?)(?:[，,。？！?!、；;\s]+|$)/u;
+const opener = /^(?:你好|您好|(?:好的|好嘞|嗯|好|对|是的|行|哦|呃)+(?:啊|呀)?|喂|(?:(?:声音|音频)(?:有点)?断断续续(?:的)?[，,]\s*)?(?:现在)?(?:(?:你|您)(?:这边|那边)?)?(?:现在)?(?:能不能|能|可以)(?:听到|听见|听清楚|听清)(?:我(?:这边)?(?:的声音|说话)?|声音)?(?:了)?(?:吗|么|嘛)?)(?:[，,。？！?!、；;\s]+|$)/u;
 const deviceCheck = /^(?:(?:那|现在)[，,\s]*)?(?:(?:我|你|您)(?:这边|那边)?(?:的)?|这边|那边|这里|那儿)?\s*(?:(?:麦克风|话筒|耳机|音频|声音)(?:(?:有|有没有|没有)(?:声音|回声|回音)|正常|清楚|清晰|听得清(?:楚)?|没问题)|(?:有|有没有|没有)(?:回声|回音|声音)|试音(?:结束|完成))(?:了)?(?:吗|么|嘛)?(?:[，,。？！?!、；;\s]+|$)/u;
 const callCheck = /^(?:(?:(?:你|您)(?:那边|这边)?)?有听(?:到|见)(?:我(?:说话|的声音)?)?(?:了)?[吗么嘛]|(?:这(?:个)?|那边的?|这边的?)?网络卡(?:住|顿)?(?:了)?[吗么嘛]|是不是(?:这边|那边|现在)?网络(?:不好|卡(?:住|顿)?了?))(?:[。？！!?]+\s*|[，,](?!\s*(?:怎么|如何|为什么|应该|如果是))\s*|$)/u;
+const noiseCheck = /^(?:(?:那|现在)[，,\s]*)?(?:(?:我|你|您)?(?:这边|那边))?(?:有(?:杂音|噪音|噪声)[吗么嘛]|有没有(?:杂音|噪音|噪声))(?:[。？！!?;；]+\s*|[，,](?!\s*(?:怎么|如何|为什么|应该|如果))\s*|$)/u;
 function withoutChatter(text) {
   let rest = text;
   for (;;) {
-    const next = rest.replace(opener, '').replace(deviceCheck, '').replace(meetingChatter, '').replace(callCheck, '').replace(englishChatter, '');
+    const next = rest.replace(opener, '').replace(deviceCheck, '').replace(meetingChatter, '')
+      .replace(callCheck, '').replace(noiseCheck, '').replace(englishChatter, '');
     if (next === rest) break;
     rest = next;
   }
@@ -19,7 +21,7 @@ function withoutChatter(text) {
 }
 // Require a whole greeting or equipment check so a technical question can follow it.
 const meetingChatter = /^(?:喂+[啊呀]?|(?:你好|您好)[啊呀]?|(?:现在)?(?:(?:你|您)(?:这边|那边)?)?(?:能|可以)?听得(?:到|见|清楚?)(?:我(?:说话|的声音)?)?(?:吗|么)|(?:声音|音量)(?:还)?(?:可以|行)(?:吗|么)|(?:你|您)?(?:吃饭了吗|吃过饭了吗)|(?:你那边|您那边)?今天天气怎么样)(?:[，,。？！?!、；;\s]+|$)/u;
-const englishChatter = /^(?:hi|hello|good (?:morning|afternoon|evening)|how are you(?: doing)?|are you there|(?:can|could) you (?:hear me|see my screen)(?: (?:now|clearly|okay|ok))?|is (?:my|the) (?:mic(?:rophone)?|audio|sound) (?:on|working|clear)|is there an echo)(?:[，,。？！?!.、；;]+\s*|\s*$)/iu;
+const englishChatter = /^(?:hi|hello|good (?:morning|afternoon|evening)|how are you(?: doing)?|are you there|(?:can|could) you (?:hear (?:me|us)|see my screen)(?: (?:now|clearly|okay|ok)){0,2}|is (?:my|the) (?:mic(?:rophone)?|audio|sound) (?:on|working|clear)|is there an echo)(?:[，,。？！?!.、；;]+\s*|\s*$)/iu;
 const personalStatement = /^(?:我(?:们)?|本人|咱们)|^(?:I|we)\s+(?:am|are|was|were|have|used|know|think|worked|implemented)\b/i;
 const reportedLead = /^(?:(?:上次|刚才|之前|当时|刚刚|昨天|有个|有位|这个|那个|有的)*(?:面试官|老师|同学|学生|候选人|对方|他|她|别人)(?:刚才|之前|当时|会|曾经|可能|经常|还|又|也)*(?:问|说|提到|让|要求|叫)|[你您](?:刚才|刚刚|当时)(?:说|问|让)|(?:题目|问题|原话|例句)(?:是|里说))/;
 const negativeLead = /^(?:暂时)?(?:不用|不必|不需要|无需|不要|别|没让|没有让|不是让|不是要|不想让|不)(?:再|你|您|去|给我|详细|具体|展开|先)*(?:讲|说|聊|谈|介绍|举|解释|分析|比较|描述|分享|回答|补充|[，,：:]|$)/;
@@ -32,17 +34,23 @@ const followup = /^(?:(?:具体|详细|深入)(?:一点|一些|点|些|讲讲|�
 const topicPhrase = /^(?:(?:[你您](?:们)?对|关于|对于|至于|把).+|[\w+#.-]+|.{1,60}(?:这(?:一)?(?:块|点|部分|方面)|的(?:理解|看法|认识)|这个(?:话题|问题|项目|方案)))$/i;
 const unfinishedLead = /(?:说的是|问的是|的意思是|知道|(?:讲|说|解释)(?:一?下)?|问我?|让我?|要求我|不需要|不用|不要|别|我(?:们)?(?:先|来|再|可以)?)$/;
 const topicChange = /^(?:(?:那么|那|我们|现在|接下来)[，,\s]*)*(?:换(?:个|一个|一道|一下)?(?:话题|问题|题目|题)|下(?:一)?(?:个问题|道题|题)|换一题)[，,。；;：:\s]*/;
-const correctionLead = /^(?:不对[，,。\s]*|等一下[，,。\s]+)?(?:我(?:是)?(?:问的是|想问的是|说的是)|我的意思是|(?:刚才|上一题)[^，,。]{0,10}(?:问错了|说错了|改成)|不对[，,。\s]+|(?:不是问|我不是问|改问|改成))/;
+const projectReturn = /^(?:(?:那么|那|我们|现在|接下来|先|再)[，,\s]*)*回到第[一二两三四五六七八九十\d]+个?项目(?=$|[，,。？！?!；;：:\s])[，,。？！?!；;：:\s]*/u;
+const correctionLead = /^(?:不对[，,。\s]*|等一下[，,。\s]+)?(?:我(?:是)?(?:问的是|想问的是|说的是)|我是说(?![，,\s]*(?:的|真的|实话|认真的))|我的意思是|(?:刚才|上一题)[^，,。]{0,10}(?:问错了|说错了|改成)|不对[，,。\s]+|(?:不是问|我不是问|改问|改成))/;
 const constraintLead = /^(?:再?补充(?:一(?:个|点))?(?:条件|限制)|再加(?:一(?:个|条))?(?:条件|限制)|还有一(?:个|条)(?:条件|限制)|[在于][^。！？!?]{1,65}情况下|(?:以及|并且|另外还要|顺便也说说))/;
 const linkedSubquestion = /^(?:为什么(?:要)?(?:用|选)(?:这个|这种|该)|(?:怎么|如何)(?:证明|验证)[^。！？!?]{0,28}(?:比另一个|这个|这种|该方案))/;
+const compareGranularity = /^(?:[你您](?:们)?(?:会|打算)?)?(?:怎么|如何|怎样)(?:拿|用|选|换成)(?:另一种|另一个|不同)粒度(?:来)?(?:做对照|作对照|比较|评估)/u;
 const dependentPrompt = /^(?:以及|还有|并且|同时|顺便|然后|接着|再|举(?:个|一个|几个)|但是|不过|如果|假(?:如|设)|[这那](?:样|种|个|项|条|时)|它|刚才|上述|上(?:一题|一步|面)|(?:具体)?(?:该|要|应该)?(?:怎么|怎样|如何)|为什么|为何)/u;
 const hangingCondition = /(?:^|[，,])\s*(?:先)?(?:如果|假设|假如)[^，,。？！!?；;]+$/u;
+
+function switchesTopic(text, final = true) {
+  return topicChange.test(text) || (final && projectReturn.test(text));
+}
 
 // A canceled prompt or an ongoing example only resumes at an explicit topic switch.
 function nextTopic(text, outside, from = 0) {
   for (const divider of outside.slice(from).matchAll(/[，,。？！?!；;：:]\s*/gu)) {
     const start = from + divider.index + divider[0].length;
-    if (topicChange.test(outside.slice(start))) return text.slice(start);
+    if (switchesTopic(outside.slice(start))) return text.slice(start);
   }
   return '';
 }
@@ -144,7 +152,7 @@ function hasTermEvidence(text) {
 }
 
 export function resolveSpeechTerms(text, previous = '', choice = null) {
-  if (previous && topicChange.test(confirmedPrompt(text).content)) previous = '';
+  if (previous && switchesTopic(confirmedPrompt(text).content)) previous = '';
   const local = reactMeaning(text);
   const reactNames = withoutLiteralReact(text);
   const explicitlyBoth = /\bReAct\b/.test(reactNames) && /\bReact\b/.test(reactNames);
@@ -188,7 +196,8 @@ export function resolveSpeechTerms(text, previous = '', choice = null) {
     return word;
   });
   for (const { heard, term, context, exclude, ambiguity, sameClause } of speechAliases) {
-    const supported = context.test(text) || (!sameClause && !exclude?.test(previous) && context.test(previous));
+    const supported = context.test(text) ||
+      (!sameClause && !exclude?.test(text) && !exclude?.test(previous) && context.test(previous));
     if (!supported && !ambiguity) continue;
     question = question.replace(heard, (word, offset, source) => {
       if (namedTerm(source, word, offset) || exclude?.test(termClause(source, offset)) || (sameClause && !context.test(termClause(source, offset)))) return word;
@@ -215,7 +224,8 @@ export function resolveSpeechTerms(text, previous = '', choice = null) {
 // ASR can insert a space or a pause even inside “讲 / 一下”. Match a reading
 // of the transcript only; submitted text and per-segment evidence stay verbatim.
 function spokenForm(text) {
-  const compact = withoutChatter(text.trim()).replace(/(?<=[\p{Script=Han}])\s+|\s+(?=[\p{Script=Han}])/gu, '')
+  const compact = withoutChatter(text.trim()).replace(projectReturn, prefix => prefix.replace(/项目\s+$/u, '项目，'))
+    .replace(/(?<=[\p{Script=Han}])\s+|\s+(?=[\p{Script=Han}])/gu, '')
     .replace(/([讲说谈聊])[，,。；;、\s]+(?=一?下)/g, '$1');
   // Some providers put the pause before the object into the same final segment.
   return compact.replace(/([^，,。；;：:！？!?\n]+)[，,。；;：:]\s*(?=\S)/g, (paused, clause, offset) => {
@@ -242,7 +252,7 @@ function incompleteTail(text) {
     (hangingCondition.test(plain) && !interrogative.test(plain) && !/[？?]\s*$/.test(text) && !/[呢吗么嘛]$/.test(plain)) ||
     /^(?:先)?(?:在|如果|假设|假如)[^，,。！？!?]{0,70}(?:情况下|条件下|前提下|时候|时)$/.test(plain) ||
     /^(?:不对|等一下|(?:再?补充|再加|还有)(?:一(?:个|条))?(?:条件|限制))$/.test(plain) ||
-    /(?:以及|并且|或者|还是|而是|怎么|如何|什么是|为什么(?:没|不|要)?(?:用|使用)?|问的是|说的是|(?:条件|限制|前提)是)$/.test(plain) ||
+    /(?:以及|并且|或者|还是|而是|怎么|如何|什么是|为什么(?:没|不|要)?(?:用|使用)?|问的是|说的是|我是说|(?:条件|限制|前提)是)$/.test(plain) ||
     ((/^(?:[讲说谈聊]|举(?:个|一个)?)$/.test(body) ||
       (bareSpeechVerb(body) && !/展开|具体|详细|深入/.test(body))) && !(topic && topicPhrase.test(topic))) ||
     (/^举(?:个|一个)[你您]/.test(body) && !exampleRequest.test(body)) ||
@@ -280,19 +290,21 @@ function spokenRequest(clause, hasTopic) {
   const body = requestBody(clause);
   if (/^(?:分析(?:表明|发现|显示|结果|报告|师)|介绍(?:信|人|材料)|说明(?:书|文档)|比较(?:好|难|容易))/.test(body)) return null;
   if (introduction.test(body) || /^(?:please\s+)?(?:explain|describe|compare|tell me)\b/i.test(body)) return true;
+  if (/^(?:请问)?(?:这(?:个)?项目(?:里|中))?[你您](?:们)?(?:当时)?(?:主要)?负责哪(?:一)?块(?:工作|内容)?[？?]?$/.test(clause)) return true;
   const example = exampleRequest.exec(body);
   if (example) return !/^(?:(?:具体|简单|实际|详细|典型)的?)?$/.test(example[1]) || body.length > example[0].length || hasTopic;
   if (followup.test(body)) return hasTopic;
   const verb = speechVerb.exec(body);
   if (verb) return body.length > verb[0].length || hasTopic;
-  if (/^讲(?:前端|[a-zA-Z])/.test(body)) return true;
+  if (/^讲(?:前端|[a-zA-Z]|缓存(?:$|(?:…+|\.{2,})\s*我是说))/.test(body)) return true;
   // A topic can immediately precede the instruction, even without a comma.
   const ending = /(?:再)?(?:展开|具体|详细)?(?:讲一下|讲下|讲讲|说一下|说下|说说|谈谈|介绍一下|说明一下)$/.exec(body);
   return ending && topicPhrase.test(body.slice(0, ending.index)) ? true : null;
 }
 
 export function isQuestion(text, hasRecentQuestion = false) {
-  const unquoted = spokenForm(confirmedPrompt(text.trim()).content).replace(quotes,
+  const prompt = confirmedPrompt(text.trim()).content.replace(projectReturn, '');
+  const unquoted = spokenForm(prompt).replace(quotes,
     quote => /[。！？!?][”」"]$/.test(quote) ? '引文。' : '引文');
   const reading = unquoted.replace(topicChange, '');
   return reading.split(/[。！!；;\n]+|(?<=[？?])(?=[^？?])/).some(part => {
@@ -337,9 +349,43 @@ export function isMicrophoneStatement(text) {
     !/[?？]|[吗么呢嘛][。！!\s]*$/u.test(spoken) && !isQuestion(spoken, true);
 }
 
-function startsIndependentQuestion(text, previous) {
+// Repeated alternatives share the subject of a single sentence. A new subject
+// ("TCP 是什么，Redis 有哪些用途") or a full stop still starts a separate turn.
+function parallelClause(text, previous) {
+  // A reason or a bound on the preceding choice belongs to that choice.
+  // Keep an explicitly named new subject independent, even in a comma run.
+  const newTerm = (text.match(/[a-z][a-z\d+#-]*/gi)||[])
+    .some(term=>!previous.toLowerCase().includes(term.toLowerCase()));
+  if (!newTerm && /^(?:再)?(?:说说|讲讲|解释一下)(?:你们?|当时|当初|这么做|这样做){1,3}的?(?:考虑|依据|理由|取舍|原因)[。？！!?]?$/u.test(text)) return true;
+  if (/^(?:其中|里面的|两者|二者|前者|后者|(?:碰到|遇到|针对|面临|在)?[这那]种(?:情况|场景|条件)|(?:跟|和|与).{1,20}相比)/u.test(text)) return true;
+  if (/[。！？!?.]\s*$/u.test(previous)) return false;
+  if (!newTerm) {
+    // A trailing trade-off, alternative responsibility or failure case qualifies the first clause.
+    if (/^(?:还|又)?有(?:什么|哪些)(?:代价|利弊|优缺点|好处|坏处|风险|限制|缺点|局限|取舍|不足|影响)[呢吗啊？?。!！]*$/u.test(text)) return true;
+    if (/^(?:遇到|碰到|万一|如果|假如|要是).{1,32}(?:怎么办|怎么处理|怎么解决|如何处理|怎么定位|如何定位)/u.test(text)) return true;
+    if (/^(?:还有)?哪些(?:操作|动作|环节|部分|任务|流程|工作|步骤|情况)/u.test(text)&&
+        /(?:做|管|负责|承担|处理|完成|能用|适合|交给|需要).{0,12}(?:什么|哪些)/u.test(previous)) return true;
+    if (/^(?:当时|那时|同期)的?.{1,12}(?:是多少|有多少|有多大)|^(?:后来|之后)又/u.test(text)) return true;
+    if (/^(?:最多|至少|只能|只用|仅用|只允许|限于|不超过).{1,24}(?:怎么|怎样|如何)/u.test(text)) return true;
+    if (/假设|如果|假如|只能|只允许|只能选|最多/u.test(previous)&&
+        /^(?:你们?|您)?(?:会|要|打算)?(?:保留|选|挑|留|丢弃|舍弃)(?:什么|哪)/u.test(text)) return true;
+  }
+  const clause = previous.replace(/[，,\s]+$/u, '').split(/[，,。！？!?；;]/u).at(-1);
+  if (/^(?:又|分别|各自|反过来|反之|相反)/u.test(text)) return true;
+  if ((/^(?:有)?哪些/u.test(text) && /哪些/u.test(clause)) ||
+      (/^有哪些/u.test(text) && /什么/u.test(clause))) return true;
+  if (/^(?:什么(?:时候|情况|场景|条件)|何时)/u.test(text) && /什么(?:时候|情况|场景|条件)|何时/u.test(clause)) return true;
+  if (/^(?:等[^，,。！？!?]{1,18}|[^，,。！？!?]{1,16}[时后])又(?:是|该|要)?(?:怎么|如何|怎样)/u.test(text) && /怎么|如何|怎样|什么/u.test(clause)) return true;
+  const opposite = /^不(能|会|该|应该|可以)(.{1,8}?)什么/u.exec(text);
+  return !!opposite && clause.includes(opposite[1] + opposite[2]);
+}
+
+function startsIndependentQuestion(text, previous, known = false) {
   const body = requestBody(text);
-  if (confirmedPrompt(text).cancel || !isQuestion(text) || correctionLead.test(text) || constraintLead.test(text) || linkedSubquestion.test(text)) return false;
+  if (confirmedPrompt(text).cancel || (!known && !isQuestion(text)) || correctionLead.test(text) || constraintLead.test(text) || linkedSubquestion.test(text)) return false;
+  if (known) return true;
+  if (parallelClause(text, previous)) return false;
+  if (compareGranularity.test(text) && /粒度/u.test(previous)) return false;
   if (/^(?:how|why|what|can|does|is)\b[^?!]{0,48}\b(?:it|that|this|those|these|them)\b/i.test(body)) return false;
   if (!dependentPrompt.test(text) && !dependentPrompt.test(body)) return true;
   // “怎么验证这个方案” depends on the prior turn. “怎么防止 Redis 缓存穿透” names its own subject.
@@ -349,10 +395,28 @@ function startsIndependentQuestion(text, previous) {
   return named.some(name => !previous.toLowerCase().includes(name.toLowerCase()));
 }
 
-function splitFinalQuestions(content) {
+function knownQuestion(text, check) {
+  if (!check) return false;
+  const prompt = text.trim().replace(topicChange, '');
+  return !!prompt && check(prompt) === true;
+}
+
+function splitFinalQuestions(content, check, maxParts) {
   const outside = content.replace(quotes, quote => '字'.repeat(quote.length));
   const stops = [...outside.matchAll(/[。？！!?]+|[，,]|\.(?=\s+[A-Za-z])/gu)];
-  let start = 0;
+  // A final can contain a compound prompt followed by an unrelated question.
+  // Match only complete spans starting at a turn boundary, never substrings.
+  function knownEnd(start, index) {
+    if (!check) return start;
+    if (knownQuestion(content.slice(start), check)) return content.length;
+    for (let i = stops.length - 1; i > index; i--) {
+      const stop = stops[i];
+      const end = stop.index + (/^[，,]$/u.test(stop[0]) ? 0 : stop[0].length);
+      if (end < content.length && knownQuestion(content.slice(start, end), check)) return end;
+    }
+    return start;
+  }
+  let start = 0, protectedEnd = knownEnd(0, 0);
   const parts = [];
   for (const [i, stop] of stops.entries()) {
     const end = stop.index + stop[0].length;
@@ -361,16 +425,20 @@ function splitFinalQuestions(content) {
     const following = content.slice(end, stops[i + 1] ? stops[i + 1].index + stops[i + 1][0].length : undefined).trim();
     if (answerStop.test(following) || skipQuestion.test(following)) {
       const resume = nextTopic(content, outside, end);
-      return resume ? parts.concat(splitFinalQuestions(resume)) : parts;
+      return resume ? parts.concat(splitFinalQuestions(resume, check, maxParts - parts.length)) : parts;
     }
+    const explicit = switchesTopic(following);
+    if (!explicit && end < protectedEnd) continue;
     // A comma inside a conditional or a quoted/negative lead does not end its scope.
-    if (comma && (!isQuestion(following.replace(/[？?。！!.]+$/u, '')) ||
+    if (comma && !explicit && (!isQuestion(following.replace(/[？?。！!.]+$/u, '')) ||
         !/什么|怎么|怎样|如何|为什么|哪些|多少|^(?:what|why|how|does|can)\b/i.test(following) ||
         /^(?:如果|假设|假如|在|不用|不要|不必)/u.test(before))) continue;
-    if (following && isQuestion(before) && !incompleteTail(before) &&
-        (topicChange.test(following) || startsIndependentQuestion(following, before))) {
+    if (following && (isQuestion(before) || knownQuestion(before, check)) && !incompleteTail(before) &&
+        (explicit || startsIndependentQuestion(following, before, knownQuestion(content.slice(end), check)))) {
       parts.push(before);
+      if (parts.length > maxParts) return parts; // accept() rejects the entire over-limit group.
       start = end;
+      protectedEnd = knownEnd(start, i + 1);
     }
   }
   parts.push(content.slice(start).trim());
@@ -379,9 +447,11 @@ function splitFinalQuestions(content) {
 
 export class QuestionCollector {
   constructor({ now = () => performance.now(), maxSegments = 8, maxChars = 2000,
-    ttlMs = 15000, followupTtlMs = 60000, maxHistory = 100 } = {}) {
+    ttlMs = 15000, followupTtlMs = 60000, maxHistory = 100, isKnownQuestion = null } = {}) {
     if (typeof now !== 'function' || ![maxSegments, maxChars, ttlMs, followupTtlMs, maxHistory].every(value => Number.isInteger(value) && value > 0)
       || maxHistory < maxSegments) throw new Error('Invalid question collector limits');
+    if (isKnownQuestion !== null && typeof isKnownQuestion !== 'function') throw new TypeError('Invalid question lookup');
+    this.isKnownQuestion = isKnownQuestion;
     Object.assign(this, { now, maxSegments, maxChars, ttlMs, followupTtlMs, maxHistory });
     this.clear();
   }
@@ -389,10 +459,29 @@ export class QuestionCollector {
     this.segments = new Map(); this.pending = new Map();
     this.pendingSince = null; this.lastSubmittedAt = null; this.lastTurn = null; this.termContext = null;
   }
+  // The caller supplies the current profile's enabled public questions and
+  // aliases. A segment join can introduce one space that the speaker never said.
+  _knownCount(entries) {
+    if (!this.isKnownQuestion) return 0;
+    let count = 0;
+    const texts = [];
+    for (const entry of entries) {
+      if (!entry.final || (texts.length && switchesTopic(entry.text))) break;
+      texts.push(entry.text);
+      if (knownQuestion(texts.join(' '), this.isKnownQuestion) ||
+          (texts.length > 1 && knownQuestion(texts.join(''), this.isKnownQuestion))) count = texts.length;
+      if (entry.partIndex + 1 < entry.parts.length) break;
+    }
+    return count;
+  }
+  _hasQuestion(entries, recent = false) {
+    return recognitionParts(entries).some(part => isQuestion(part, recent)) ||
+      (entries.length > 0 && this._knownCount(entries) === entries.length);
+  }
   _discardPending(entries = this.pending) {
     // Drop whole groups: trimming their beginnings could remove a negation.
     for (const [id, entry] of entries) {
-      if (entry.final && topicChange.test(entry.text)) {
+      if (entry.final && switchesTopic(entry.text)) {
         this.lastSubmittedAt = null;
         this.termContext = '';
       }
@@ -405,14 +494,16 @@ export class QuestionCollector {
     const entries = [...this.pending.values()];
     // A revision (including a final after a long utterance) is progress on this group.
     if (entries.some(entry => now - entry.receivedAt < this.ttlMs) || this.pending.has(arriving)) return;
+    // A confirmed return can name the project before the interviewer asks the next question.
+    if (entries.length === 1 && entries[0].final && entries[0].text.replace(projectReturn, '') === '') return;
     const {incoming, wait} = this._nextTurn(now);
-    if (wait !== null && recognitionParts(incoming.map(([,entry]) => entry)).some(part => isQuestion(part))) return;
+    if (wait !== null && this._hasQuestion(incoming.map(([,entry]) => entry))) return;
     this._discardPending();
   }
   startsNewTopic(t) {
     const prior = this.segments.get(t?.segmentId);
     return t?.source === 'system' && typeof t.text === 'string' && !prior?.submitted &&
-      !topicChange.test(prior?.text ?? '') && topicChange.test(withoutChatter(t.text));
+      !switchesTopic(prior?.text ?? '', prior?.final ?? false) && switchesTopic(withoutChatter(t.text), t.isFinal);
   }
   discardIncomplete() { this._discardPending(); }
   chooseTerm(id, revision, choice) {
@@ -458,12 +549,12 @@ export class QuestionCollector {
       const first = waiting[0];
       const update = recent && first && (first.revises || correctionLead.test(first.text) ||
         constraintLead.test(first.text) || linkedSubquestion.test(first.text));
-      if (this._waitMs(waiting, now) === null || (!update && !recognitionParts(waiting).some(part => isQuestion(part, recent)))) {
+      if (this._waitMs(waiting, now) === null || (!update && !this._hasQuestion(waiting, recent))) {
         this._discardPending();
       }
     }
     let parts = [content];
-    if (t.isFinal && text.length <= this.maxChars) parts = splitFinalQuestions(content).slice(0, old?.partLimit);
+    if (t.isFinal && text.length <= this.maxChars) parts = splitFinalQuestions(content, this.isKnownQuestion, this.maxSegments).slice(0, old?.partLimit);
     if (text.length > this.maxChars || parts.length > this.maxSegments) {
       if (old?.submitted) {
         old.revision = t.revision;
@@ -507,7 +598,8 @@ export class QuestionCollector {
     return { pending: this.pending.size > 0, ...(correction && { correction: true }) };
   }
   _turnEntries(entries = [...this.pending], allowOvertake = true) {
-    for (let index = 1; index < entries.length; index++) {
+    const knownCount = entries.length > 1 ? this._knownCount(entries.map(([,entry]) => entry)) : 0;
+    for (let index = Math.max(1, knownCount); index < entries.length; index++) {
       const previous = entries[index - 1][1], next = entries[index][1];
       const prefix = entries.slice(0, index);
       if (previous.partIndex + 1 < previous.parts.length) return prefix;
@@ -518,22 +610,31 @@ export class QuestionCollector {
             startsIndependentQuestion(next.text, parts.join(' '))) return this._turnEntries(entries.slice(index));
         continue;
       }
-      const explicit = topicChange.test(next.text);
+      const explicit = switchesTopic(next.text, next.final);
       if (!explicit && next.revises) continue;
       if (!explicit) {
         const rest = entries.slice(index).map(([, entry]) => entry);
         const partial = rest.findIndex(entry => !entry.final);
         const following = partial === 0 ? spokenForm(next.text) : recognitionParts(partial < 0 ? rest : rest.slice(0, partial))[0];
-        if (!startsIndependentQuestion(following, parts.join(' '))) continue;
+        if (!startsIndependentQuestion(following, parts.join(' '), next.final && knownQuestion(next.text, this.isKnownQuestion))) continue;
       }
-      if (!incompleteTail(parts.at(-1)) && (explicit || parts.some(part => isQuestion(part)))) return prefix;
+      if (!incompleteTail(parts.at(-1)) && (explicit || index === knownCount || parts.some(part => isQuestion(part)))) return prefix;
     }
     return entries;
   }
   _waitMs(entries, now) {
     if (!entries.length || entries.some(entry => !entry.final) || incompleteTail(recognitionParts(entries).at(-1))) return null;
     const tail = entries.at(-1).text;
-    const delay = /(?:…|\.{2,})\s*$/.test(tail) ? 2200 : /[。？！!?.]$/.test(tail) ? 650 : 1050;
+    // Only accelerate one finalized, independently recognizable question.
+    // A pause, multi-part turn, correction or dangling constraint still needs
+    // its original time for revision. A new partial restarts scheduling.
+    const single=entries.length===1&&entries[0].parts?.length===1&&!entries[0].revises&&
+      /^[^？?…。！!；;]+[？?。]\s*$/u.test(tail)&&!/(?:\.{2,}|改成|改问|我说错|不是问|我是说|先别|再问|另外|还有一个)/u.test(tail)&&
+      !negativeLead.test(tail)&&!correctionLead.test(tail)&&!constraintLead.test(tail)&&isQuestion(tail);
+    // Some recognizers end a clear spoken question with a full stop.
+    const questionMark=single&&/[？?]\s*$/u.test(tail);
+    const clearEnding=single&&/(?:吗|么|哪[些个]|多少|怎么办|怎么做|怎么处理|怎么解决|怎么实现|什么原因|有什么区别|如何实现)。\s*$/u.test(tail);
+    const delay = /(?:…|\.{2,})\s*$/.test(tail) ? 2200 : questionMark ? 260 : clearEnding ? 360 : /[。？！!?.]$/.test(tail) ? 650 : 1050;
     return Math.max(0, delay + Math.max(...entries.map(entry => entry.receivedAt)) - now);
   }
   _nextTurn(now) {
@@ -545,7 +646,7 @@ export class QuestionCollector {
     const prefix = entries.slice(0, partial);
     const prefixWait = this._waitMs(prefix, now);
     const uncertain = withoutChatter(entries[partial].text);
-    if (prefixWait === null || !recognitionParts(prefix).some(part => isQuestion(part)) || !uncertain ||
+    if (prefixWait === null || !this._hasQuestion(prefix) || !uncertain ||
         confirmedPrompt(uncertain).cancel || negativeLead.test(requestBody(uncertain)) || reportedLead.test(uncertain) ||
         dependentPrompt.test(uncertain) || correctionLead.test(uncertain) || constraintLead.test(uncertain) ||
         /^(?:不|没|别|等|先|跳过|这|那|我|假|在|比如|例如|只是|上|以及|但是|don't|instead|if\b)/i.test(uncertain)) return {incoming, wait};
@@ -563,7 +664,7 @@ export class QuestionCollector {
     if (wait === null || holding) return null;
     const text = incoming.map(([, entry]) => entry.text).join(' ');
     const recent = this.lastSubmittedAt !== null && now - this.lastSubmittedAt < this.followupTtlMs;
-    const resetTopic = topicChange.test(text);
+    const resetTopic = switchesTopic(text);
     const last = recent && !resetTopic ? this.lastTurn : null;
     const first = incoming[0][1], lastFragment = last?.segments.at(-1);
     const gap = Number.isFinite(first.providerStartMs) && Number.isFinite(lastFragment?.providerEndMs)
@@ -580,7 +681,7 @@ export class QuestionCollector {
       (gap <= 2500 && linkedSubquestion.test(text)));
     const previousContext = resetTopic ? '' : recent ? this.termContext : this.termContext === null ? previous : '';
     const hasContext = !resetTopic && (recent || !!previousContext);
-    if (!revises && !recognitionParts(entries).some(part => isQuestion(part, hasContext))) {
+    if (!revises && !this._hasQuestion(entries, hasContext)) {
       if (incoming.length < this.pending.size) this._discardPending(incoming);
       return null;
     }

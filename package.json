@@ -1,13 +1,15 @@
 {
   "name": "hm",
   "productName": "HM",
-  "version": "0.10.15",
+  "version": "0.10.36",
   "private": true,
   "description": "HM",
   "main": "main.cjs",
   "scripts": {
     "start": "electron .",
-    "test": "node --test *.test.cjs",
+    "test": "node --test *.test.cjs && node eval-evidence.cjs --strict",
+    "check:offline": "npm test && node eval-student.cjs --strict",
+    "check:desktop": "npm run smoke && electron . --self-test --submission-check && electron . --self-test --continuity-check",
     "smoke": "electron . --self-test",
     "package:mac": "node package-mac.cjs",
     "package:portable": "node package-portable.cjs --build"

@@ -151,5 +151,5 @@ async function electronTest() {
   } catch (error) { console.error(error); app.exit(1); }
 }
 
-if (process.versions.electron) electronTest();
+if (process.type === 'browser') electronTest();
 else require('node:test')('Ogg Opus streaming pages, lacing, timing, CRC and cancellation', unitTest);

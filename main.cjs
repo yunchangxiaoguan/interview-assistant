@@ -8,13 +8,21 @@ const { createMainWindow, openWindowOpacity, installScreenshotHandlers } = requi
 const { installCapturePermissions } = require('./capture-main.cjs');
 const { openStore, submissionInput, validateFirstSentenceMs } = require('./knowledge.cjs');
 const { openSettings } = require('./settings.cjs');
-const { streamAnswer, buildMessages, buildRecognitionMessages, hasSourceContradiction } = require('./providers.cjs');
-const { chooseAnswer, offlineAnswer, entries: commonQuestions } = require('./common-bank.cjs');
+const { streamAnswer, buildRecognitionMessages, hasSourceContradiction } = require('./providers.cjs');
+const {routeQuestion, buildAnswerMessages, studyCatalog} = require('./answer-routing.cjs');
+const { offlineAnswer, themes: commonThemes } = require('./common-bank.cjs');
 
 const selfTest = process.argv.includes('--self-test') || process.argv.includes('--integrated-check') || process.argv.includes('--vision-check');
+const offlinePractice=process.argv.includes('--offline-practice');
 app.setName('HM');
 if (process.platform==='win32') app.setAppUserModelId('HM');
 if (selfTest) app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'hm-test-')));
+else if(offlinePractice){
+  const isolated=path.join(app.getPath('appData'),'HM-Offline-Practice');
+  fs.mkdirSync(isolated,{recursive:true});
+  app.setPath('userData',isolated);
+  app.setPath('sessionData',isolated);
+}
 else if (!app.commandLine.hasSwitch('user-data-dir')) {
   // Keep the original Chromium profile, including the key used to decrypt saved service credentials.
   const legacy=path.join(app.getPath('appData'),'Interview Assistant Local');
@@ -46,39 +54,10 @@ function handle(channel, fn) {
     catch (error) { return { ok:false, error:error.message || '操作失败' }; }
   });
 }
-function routeQuestion(value, { lookup, spoken, modelAvailable }) {
-  if (!value || typeof value.question !== 'string') throw new Error('请输入有效的问题');
-  const question = value.question.trim(), profileId=value.profileId;
-  if (!question || question.length > 8000) throw new Error('请输入有效的问题（最多8000字）');
-  let previous = value.previous || [];
-  if (!Array.isArray(previous) || previous.length > 6 || previous.some(p=>!p || !['user','assistant'].includes(p.role) || typeof p.content!=='string')) throw new Error('上文格式无效');
-  const revision=store.listProfiles().find(p=>p.id===profileId)?.knowledgeRevision;
-  const validContext=value.context?.profileId===profileId && value.context?.knowledgeRevision===revision;
-  if(!validContext)previous=[];
-  const heard=spoken&&lookup&&value.context?.profileId===profileId&&(validContext||value.context.knowledgeRevision===undefined)
-    &&Array.isArray(value.heardTopics)&&value.heardTopics.length<=6&&value.heardTopics.every(t=>typeof t==='string'&&/^[\p{L}0-9]{1,24}$/u.test(t))
-    ?value.heardTopics:[];
-  const searchQuestion=heard.length?'关于'+heard.join('、')+'，'+question:question;
-  // Generated replies can contain a different subject. Keep the interviewer's question history and heard terms.
-  if(heard.length)previous=previous.filter(p=>p.role==='user');
-  const retrieved=store.search(profileId,searchQuestion,{conditions:value.conditions||{},spoken,
-    confirmedProject:lookup?value.confirmedProject:undefined,
-    previousQuestions:lookup?previous.filter(p=>p.role==='user'&&p.content.length<=8000).slice(-3).map(p=>p.content):[]});
-  const scoped=lookup&&retrieved.resolvedProject;
-  const topicQuestion=lookup&&retrieved.topicQuestion||searchQuestion;
-  const dropProject=lookup&&(retrieved.topicChanged||retrieved.needsProjectClarification||retrieved.generalAdvice);
-  const resetConversation=!validContext||!!(lookup&&(retrieved.topicChanged||retrieved.needsProjectClarification))||!!(dropProject&&value.context?.project)||!!(scoped&&previous.length&&value.context?.project!==scoped);
-  if(resetConversation)previous=[];
-  const applicable={...value.conditions};
-  if(dropProject)delete applicable.project;
-  if(scoped)applicable.project=scoped;
-  const uncertainTerm=spoken && ['react','rag','redis','harness'].includes(value.uncertainTerm)?value.uncertainTerm:null;
-  const result=lookup?chooseAnswer(topicQuestion,retrieved,{conditions:applicable,previous,uncertainTerm,modelAvailable}):retrieved;
-  return {question,topicQuestion,previous,result,scoped,applicable,resetConversation,uncertainTerm};
-}
 function trialAnswer(value) {
-  const {result,scoped,applicable,topicQuestion,resetConversation}=routeQuestion(value,{lookup:true,spoken:false,modelAvailable:settings.get().keyConfigured});
-  return {...result,project:scoped||null,conditions:applicable,topicQuestion,resetConversation};
+  const configured=settings.get().keyConfigured;
+  const {result,scoped,applicable,topicQuestion,resetConversation,personalContext,topicChanged}=routeQuestion(store,value,{trial:true,practice:offlinePractice||!configured,lookup:true,spoken:false,modelAvailable:configured});
+  return {...result,project:scoped||null,conditions:applicable,topicQuestion,resetConversation,personalContext,topicChanged};
 }
 async function startAnswer(value) {
   if(!value) throw new Error('请输入有效的问题');
@@ -93,19 +72,20 @@ async function startAnswer(value) {
   if (!Array.isArray(images) || images.length > 4 || images.some(x=>typeof x !== 'string' || !/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(x) || x.length>12*1024*1024)) throw new Error('最多4张PNG/JPEG图片，每张不超过约9MB');
   if(mode==='recognize'&&!images.length)throw new Error('请先添加截图');
   const submission=submissionInput(value.submission);
-  if(submission && (submission.kind==='image')!==!!images.length)throw new Error('提交方式与图片不一致');
+  if((images.length&&value.spoken===true)||(submission && (submission.kind==='image')!==!!images.length))throw new Error('提交方式与图片不一致');
   const spoken=(submission?['voice-auto','transcript-click'].includes(submission.kind):value.spoken===true) && !images.length && mode==='answer';
   const lookup=mode==='answer'&&!images.length;
   const controller=new AbortController(), started=performance.now(), askedAt=Date.now();
   const config=settings.secrets();
-  const {question,topicQuestion,previous,result,scoped,applicable,resetConversation,uncertainTerm}=routeQuestion(value,{lookup,spoken,modelAvailable:!!config.apiKey});
-  const routing={topicQuestion,topicChanged:!!(lookup&&result.topicChanged),project:scoped||null,resetConversation,knowledgeRevision:result.knowledgeRevision};
-  const current={controller,profileId,sessionId,canTime:spoken && !!submission && !value.confirmedProject};
+  const route=routeQuestion(store,value,{lookup,spoken,practice:offlinePractice||(lookup&&!config.apiKey),modelAvailable:!!config.apiKey});
+  const {question,topicQuestion,result,scoped,applicable,resetConversation,personalContext,topicChanged}=route;
+  const routing={topicQuestion,topicChanged,personalContext,project:scoped||null,resetConversation,knowledgeRevision:result.knowledgeRevision};
+  const current={controller,profileId,sessionId,canTime:spoken && !!submission && !(value.usePersonal!==false && value.confirmedProject)};
   activeAnswers.set(requestId,current);
   const valid=()=>activeAnswers.get(requestId)===current && store.listProfiles().some(p=>p.id===profileId && p.knowledgeRevision===result.knowledgeRevision);
   const emit=data=>{if(valid())send('answer:event',{requestId,profileId,sessionId,mode,knowledgeRevision:result.knowledgeRevision,...data});};
   setImmediate(async()=>{
-    let answer='',firstTokenMs=null,completedResult=result;
+    let answer='',firstTokenMs=null,completedResult=result,offlineReason;
     try {
       if(!valid())return;
       emit({status:'start',citations:mode==='recognize'?[]:result.items,decision:images.length?'image':result.decision,
@@ -114,27 +94,48 @@ async function startAnswer(value) {
         answer=result.answer; firstTokenMs=performance.now()-started; emit({status:'append',text:answer,firstTokenMs});
       } else {
         if (images.length && (!config.visionBaseURL || !config.visionModel || !config.visionKey)) throw new Error('截图已保留在本地内存；请在服务设置中填写支持图像的模型，才会上传识题');
-        answer=await streamAnswer({baseURL:images.length?config.visionBaseURL:config.baseURL,model:images.length?config.visionModel:config.model,
-          apiKey:images.length?config.visionKey:config.apiKey,signal:controller.signal,
-          ...(process.platform==='win32' && {fetchFn:(url,options)=>net.fetch(url,{...options,credentials:'omit'})}),
-          messages:mode==='recognize'?buildRecognitionMessages(images):buildMessages({question:topicQuestion,items:result.items,previous,conditions:applicable,images,uncertainTerm,personalIntent:result.personalIntent,businessScenario:result.businessScenario}),
-          onText:text=>{firstTokenMs??=performance.now()-started;emit({status:'append',text,firstTokenMs});}});
-        if(mode==='answer' && hasSourceContradiction(answer,result.items)){
+        const append=text=>{firstTokenMs??=performance.now()-started;emit({status:'append',text,firstTokenMs})};
+        const opening=lookup&&route.opening;
+        const continuation=opening?require('./opening.cjs').joinOpening(opening,append):null;
+        if(opening)append(opening);
+        try {
+          const raw=await streamAnswer({baseURL:images.length?config.visionBaseURL:config.baseURL,model:images.length?config.visionModel:config.model,
+            apiKey:images.length?config.visionKey:config.apiKey,signal:controller.signal,
+            claimContext:mode==='answer'?result:undefined,
+            ...(process.platform==='win32' && {fetchFn:(url,options)=>net.fetch(url,{...options,credentials:'omit'})}),
+            messages:mode==='recognize'?buildRecognitionMessages(images):buildAnswerMessages(route,images),
+            onText:continuation?continuation.push:append});
+          // A withheld sentence must still go through the original integrity
+          // check on the entire raw response before committing any text.
+          answer=!continuation||hasSourceContradiction(raw,result.items,result)?raw:continuation.finish();
+        } catch(error) {
+          if (!valid() || controller.signal.aborted) return;
+          // Neither partial output nor a second search can furnish new evidence after a disconnect.
+          if (!lookup || error.code!=='MODEL_INTERRUPTED') throw error;
+          offlineReason=error.message;
+          completedResult=opening?{...result,answer:opening,route:'本地首句（云端未完成）'}:
+            {...(route.local?.()||offlineAnswer(topicQuestion,result)),route:'离线参考说法（云端未完成）'};
+          completedResult=require('./spoken-response.cjs').finalAnswer(completedResult,question);
+          answer=completedResult.answer;
+          firstTokenMs??=performance.now()-started;
+          emit({status:'replace',text:answer,route:completedResult.route,citations:completedResult.items});
+        }
+        if(!offlineReason && mode==='answer' && hasSourceContradiction(answer,result.items,result)){
           const fallback=lookup && result.items.length && offlineAnswer(topicQuestion,result);
           if(!fallback?.items?.length){
             emit({status:'citation-conflict'});
             return;
           }
-          answer=fallback.answer;
-          completedResult={...fallback,route:'本地资料参考'};
+          completedResult=require('./spoken-response.cjs').finalAnswer({...fallback,route:'本地资料参考'},question);
+          answer=completedResult.answer;
           emit({status:'replace',text:answer,route:completedResult.route,citations:completedResult.items});
         }
       }
       if (!valid()) return;
       if(mode==='answer')store.saveHistory({profileId,sessionId,question,answer,requestId,submission,firstSentenceMs:current.firstSentenceMs,
-        awaitedProjectChoice:spoken && !!value.confirmedProject,source:images.length?'image':submission?.audioSource||(spoken?'system':'manual'),
+        awaitedProjectChoice:spoken && value.usePersonal!==false && !!value.confirmedProject,source:images.length?'image':submission?.audioSource||(spoken?'system':'manual'),
         answerRoute:lookup?completedResult.route:undefined,conditions:applicable,knowledgeRevision:result.knowledgeRevision,citations:completedResult.items.map(item=>({...item,text:item.text.slice(0,10000)}))},askedAt);
-      emit({status:'done',elapsedMs:performance.now()-started,firstTokenMs});
+      emit({status:'done',elapsedMs:performance.now()-started,firstTokenMs,offlineReason});
     } catch (e) { emit({status:'error',message:controller.signal.aborted?'已取消':e.message}); }
     finally { if(activeAnswers.get(requestId)===current)activeAnswers.delete(requestId); }
   });
@@ -169,7 +170,7 @@ async function boot() {
   store=openStore(path.join(dataPath,'knowledge.sqlite'));
   if(process.platform==='win32')store.reviews.recoverInterrupted();
   if(!store.listProfiles().length)store.saveProfile({name:'我的资料'});
-  settings=openSettings(path.join(dataPath,'services.json'),safeStorage);
+  settings=openSettings(offlinePractice?null:path.join(dataPath,'services.json'),safeStorage,{offlinePractice});
   const html=path.join(__dirname,'index.html'), preload=path.join(__dirname,'preload.cjs');
   installTray();
   const windowOpacity=openWindowOpacity(path.join(dataPath,'window-opacity.json'));
@@ -217,8 +218,20 @@ async function boot() {
   });
   handle('qa:preview',v=>store.previewQAImport(v));
   handle('qa:import',v=>{stopAnswer();return store.commitQAImport(v);});
-  handle('knowledge:search',v=>store.search(v.profileId,v.question,{conditions:v.conditions||{}}));
-  handle('common:list',()=>commonQuestions);
+  handle('knowledge:search',v=>v.usePersonal===false?trialAnswer(v):store.search(v.profileId,v.question,{conditions:v.conditions||{}}));
+  handle('common:list',()=>studyCatalog);
+  handle('common:themes',()=>commonThemes);
+  handle('common:paths',()=>require('./practice-paths.json'));
+  handle('common:disabled',profileId=>store.listDisabledCommon(profileId));
+  for (const [channel,method] of [['common:enable','setCommonEnabled'],['knowledge:enable','setKnowledgeEnabled']]) {
+    handle(channel, value=>{
+      const change=store[method](value);
+      if(change.changed) for(const [id,request] of activeAnswers){
+        if(request.profileId===value.profileId)stopAnswer(id);
+      }
+      return change;
+    });
+  }
   handle('review:begin',v=>{
     if (process.platform !== 'win32' || v?.consent !== true) throw Error('请先确认本场知情录制');
     store.reviews.begin(v); return true;
@@ -282,6 +295,19 @@ async function boot() {
   handle('history:list',v=>store.listHistory(v));
   handle('history:delete',v=>store.deleteHistory(v.profileId,v.id));
   handle('settings:get',()=>settings.get());
+  let checkingServices=false;
+  handle('settings:check',async()=>{
+    if(offlinePractice)throw Error('离线练习不连接服务。');
+    if(checkingServices)throw new Error('服务检测正在进行中');
+    checkingServices=true;
+    try{
+      const {checkServices,asrAgent}=require('./service-check.cjs');
+      return await checkServices(settings.secrets(),process.platform==='win32'?{
+        fetchFn:(url,options)=>net.fetch(url,{...options,credentials:'omit'}),
+        agentFor:async url=>asrAgent(await win.webContents.session.resolveProxy(url))
+      }:{});
+    }finally{checkingServices=false}
+  });
   handle('settings:save',v=>{stopAnswer();stopASR();return settings.save(v);});
   handle('answer:start',startAnswer);
   handle('answer:trial',trialAnswer);
@@ -309,12 +335,7 @@ async function boot() {
       if(process.platform==='win32'){
         const route=(await win.webContents.session.resolveProxy(endpoint)).split(';')[0].trim();
         if(epoch!==asrEpoch || !asrSession)return {ready:false};
-        if(route && route!=='DIRECT'){
-          const proxy=/^(PROXY|HTTPS) ([\w.-]+|\[[a-fA-F0-9:]+\]):(\d+)$/i.exec(route);
-          if(!proxy)throw new Error('语音连接需要直连或 Windows HTTP(S) 代理，请核对系统代理设置');
-          const proxyURL=(proxy[1].toUpperCase()==='HTTPS'?'https://':'http://')+proxy[2]+':'+proxy[3];
-          agent=new (require('node:https').Agent)({proxyEnv:{HTTPS_PROXY:proxyURL}});
-        }
+        agent=require('./service-check.cjs').asrAgent(route);
       }
       await Promise.all([...new Set(v.sources)].map(async source=>{
         const asr=createASR({apiKey,url:endpoint,model:asrConfig.asrModel,format:v.format||'pcm',agent,
@@ -365,7 +386,7 @@ async function boot() {
     const {importProfiles}=require('./backup.cjs');stopAnswer();return importProfiles(store,JSON.parse(fs.readFileSync(file,'utf8')));
   });
   win.on('closed',()=>{stopAnswer();stopASR();});
-  if(selfTest){const check=process.argv.includes('--continuity-check')&&!app.isPackaged?require('./answer-continuity-check.cjs').run:process.argv.includes('--submission-check')?require('./portable-check.cjs').runSubmissionCheck:require(process.argv.includes('--vision-check')?'./vision-ui-check.cjs':process.argv.includes('--integrated-check')?'./integrated-live-check.cjs':app.isPackaged?'./portable-check.cjs':'./smoke.cjs').run;check({app,win,store,dataPath,tray,trayMenu,settings}).catch(error=>{const errorDir=app.isPackaged?dataPath:path.join(__dirname,'artifacts');fs.mkdirSync(errorDir,{recursive:true});fs.writeFileSync(path.join(errorDir,'smoke-error.txt'),error.stack);app.exit(1);});}
+  if(selfTest){const check=process.argv.includes('--continuity-check')&&(!app.isPackaged||process.platform==='win32')?require('./answer-continuity-check.cjs').run:process.argv.includes('--submission-check')?require('./portable-check.cjs').runSubmissionCheck:require(process.argv.includes('--vision-check')?'./vision-ui-check.cjs':process.argv.includes('--integrated-check')?'./integrated-live-check.cjs':app.isPackaged?'./portable-check.cjs':'./smoke.cjs').run;check({app,win,store,dataPath,tray,trayMenu,settings}).catch(error=>{const errorDir=app.isPackaged?dataPath:path.join(__dirname,'artifacts');fs.mkdirSync(errorDir,{recursive:true});fs.writeFileSync(path.join(errorDir,'smoke-error.txt'),error.stack);app.exit(1);});}
 }
 if(!selfTest&&!app.requestSingleInstanceLock())app.quit();
 else app.whenReady().then(boot).catch(error=>{dialog.showErrorBox('启动失败',error.message);app.exit(1);});

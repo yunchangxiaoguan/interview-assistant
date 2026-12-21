@@ -291,7 +291,7 @@ async function main() {
     const report = {
       version: 1, runtime: baseline ? '0.7.0 / 57ab1b5' : require('./package.json').version + ' / 工作区',
       datasetSha256: sha256, createdAt: new Date().toISOString(),
-      runtimeHashes: Object.fromEntries(['questions.js','knowledge.cjs','providers.cjs',...(!baseline ? ['common-bank.cjs','common-bank.json'] : [])]
+      runtimeHashes: Object.fromEntries(['questions.js','knowledge.cjs','providers.cjs',...(!baseline ? ['common-bank.cjs','common-bank.json','practice-cards.json','practice-themes.json'] : [])]
         .map(name => [name, baseline ? createHash('sha256').update(loadBaseline(name)).digest('hex') : hashSource(name)])),
       scope: [
         '真实 QuestionCollector、内存 SQLite、现有检索和正式路由函数的离线组合。没有桌面窗口和云请求。',

@@ -6,6 +6,26 @@ const json=file=>JSON.parse(fs.readFileSync(file,'utf8'));
 function inside(root,file){const relative=path.relative(root,file);return relative===''||(!relative.startsWith('..'+path.sep)&&relative!=='..'&&!path.isAbsolute(relative));}
 function dependencyLocation(app,from,name){let current=from;while(inside(app,current)){const candidate=path.join(current,'node_modules',name);if(fs.existsSync(path.join(candidate,'package.json')))return candidate;if(current===app)break;current=path.dirname(current);}return null;}
 function allFiles(root,directory=root){return fs.readdirSync(directory).sort().flatMap(name=>{const file=path.join(directory,name),stat=fs.lstatSync(file);if(stat.isSymbolicLink())throw new Error('Symlinks are not allowed');return stat.isDirectory()?allFiles(root,file):[slash(path.relative(root,file))];});}
+// A digest made after a short write can still agree with the damaged file.
+function verifyWindowsExecutable(file){
+ const fd=fs.openSync(file,'r');
+ try{
+  const size=fs.fstatSync(fd).size;
+  const header=Buffer.alloc(Math.min(size,65536));
+  assert.equal(fs.readSync(fd,header,0,header.length,0),header.length);
+  assert.ok(header.length>=64&&header.readUInt16LE(0)===0x5a4d,'Missing Windows executable header');
+  const pe=header.readUInt32LE(60);
+  assert.ok(pe>=64&&pe+26<=header.length&&header.readUInt32LE(pe)===0x4550,'Invalid PE header');
+  assert.equal(header.readUInt16LE(pe+4),0x8664,'Expected an x64 executable');
+  const count=header.readUInt16LE(pe+6),optional=header.readUInt16LE(pe+20);
+  const sections=pe+24+optional;
+  assert.ok(count>0&&count<=96&&optional>=2&&header.readUInt16LE(pe+24)===0x20b&&sections+count*40<=header.length,'Invalid PE section table');
+  for(let i=0;i<count;i++){
+   const p=sections+i*40,bytes=header.readUInt32LE(p+16),offset=header.readUInt32LE(p+20);
+   assert.ok(!bytes||offset+bytes<=size,'Truncated Windows executable, section '+(i+1)+' exceeds file length');
+  }
+ }finally{fs.closeSync(fd);}
+}
 function verifyPortable(directory){
  const root=fs.realpathSync(directory),manifest=json(path.join(root,'portable-manifest.json'));
  assert.equal(manifest.schemaVersion,1);assert.equal(manifest.platform,'win32');assert.equal(manifest.arch,'x64');assert.equal(manifest.productName,'HM');assert.equal(manifest.executable,'HM.exe');assert.equal(manifest.appPath,'resources/app');assert.equal(manifest.launcher,'Launch.cmd');
@@ -17,13 +37,23 @@ function verifyPortable(directory){
  const actual=allFiles(root).filter(file=>file!=='portable-manifest.json');assert.deepEqual(actual.sort(),[...expected].sort(),'Missing or unexpected files');
  const app=path.join(root,'resources','app'),pkg=json(path.join(app,'package.json')),lock=json(path.join(app,'package-lock.json'));
  assert.ok(expected.has(manifest.executable),'Executable missing from manifest');
+ verifyWindowsExecutable(path.join(root,manifest.executable));
  assert.equal(pkg.productName,manifest.productName);assert.equal(pkg.name,'hm');assert.equal(lock.name,pkg.name);assert.equal(lock.packages[''].productName,pkg.productName);
  assert.equal(pkg.main,'main.cjs');assert.equal(pkg.version,manifest.appVersion);assert.ok(!pkg.devDependencies);assert.ok(!fs.existsSync(path.join(app,'node_modules','electron')));
  const allowedTop=new Set([...manifest.sourceFiles,'package.json','package-lock.json','node_modules']);
  for(const name of fs.readdirSync(app))assert.ok(allowedTop.has(name),'Unexpected app data/development file: '+name);
  for(const source of manifest.sourceFiles)assert.ok(expected.has('resources/app/'+source),'Source missing: '+source);
  assert.equal(fs.readFileSync(path.join(root,'version'),'utf8').trim().replace(/^v/,''),manifest.electronVersion);
- const launcher=fs.readFileSync(path.join(root,manifest.launcher),'utf8');assert.ok(launcher.includes(`start "" "%~dp0${manifest.executable}" %*`));assert.ok(launcher.includes('set ELECTRON_RUN_AS_NODE='));assert.ok(!/node_modules|npm|\.\.\\/.test(launcher));
+ const launcher=fs.readFileSync(path.join(root,manifest.launcher),'utf8');assert.ok(launcher.includes(`start "" "%~dp0${manifest.executable}" %*`));assert.ok(launcher.includes('set ELECTRON_RUN_AS_NODE='));
+ if(expected.has('hm-launch.cjs')||launcher.includes('hm-launch.cjs')||manifest.sourceFiles.includes('answer-continuity-check.cjs')){
+  for(const file of ['hm-launch.cjs','HM-大模型应用开发口答练习.html','resources/app/answer-continuity-check.cjs'])assert.ok(expected.has(file),'Missing '+file);
+  assert.ok(launcher.includes('"%~dp0hm-launch.cjs"')&&launcher.includes(':direct')&&launcher.includes('set ELECTRON_RUN_AS_NODE=1'));
+ }
+ assert.ok(!/node_modules|npm|\.\.\\/.test(launcher));
+ if(manifest.sourceFiles.includes('service-check.cjs')){
+  for(const file of ['Check-Services.cmd','resources/app/service-sample.wav','resources/app/service-sample.png','resources/app/service-errors.cjs'])assert.ok(expected.has(file),'Missing '+file);
+  assert.ok(fs.readFileSync(path.join(root,'Check-Services.cmd'),'utf8').includes('service-check.cjs" --run'));
+ }
  const graph=new Map(manifest.dependencies.map(entry=>[entry.path,entry]));
  function checkEdges(from,edges){for(const edge of edges){const location=dependencyLocation(app,from,edge.name),actualPath=location?slash(path.relative(app,location)):null;assert.equal(actualPath,edge.resolved,'Dependency resolution differs: '+edge.name);if(!edge.optional)assert.ok(location,'Required dependency missing: '+edge.name);if(location)assert.ok(graph.has(actualPath),'Dependency absent from closure: '+edge.name);}}
  assert.deepEqual(Object.keys(pkg.dependencies||{}).sort(),manifest.rootDependencies.map(x=>x.name).sort());checkEdges(app,manifest.rootDependencies);
@@ -130,7 +160,11 @@ async function run({app,win,store,dataPath,tray,trayMenu,settings}){
   await wait("document.getElementById('notice').textContent.includes('问答已保存')");
   assert.equal(store.search(owner,alternate).answer,bulkAnswer);
   store.deleteQA(owner,store.listQA(owner)[0].id);
-  const publicEntries=require('./common-bank.cjs').entries;
+  const {entries:publicEntries,catalog,themes}=require('./common-bank.cjs');
+  assert.ok(publicEntries.some(row=>row.id===367)&&publicEntries.some(row=>row.id===374));
+  assert.equal(new Set(catalog.map(e=>e.id)).size,catalog.length);
+  assert.ok(catalog.filter(e=>e.followups?.length===2).length>=22);
+  assert.ok(themes.length>=63);
   const mcp=publicEntries.find(e=>e.id===112);
   assert.ok(mcp && mcp.question.includes('MCP'));
   const harness=publicEntries.find(e=>e.source.endsWith(' · T15'));
@@ -138,7 +172,44 @@ async function run({app,win,store,dataPath,tray,trayMenu,settings}){
   const kvCache=publicEntries.find(e=>e.source.endsWith(' · rep_attn_kv'));
   assert.ok(kvCache && kvCache.question.includes('KV Cache'));
   await evaluate("document.querySelector('#common-bank summary').click()");
-  await wait("document.querySelectorAll('#common-results details').length==="+publicEntries.length);
+  const paths=require('./practice-paths.json');
+  await wait("document.querySelectorAll('#common-results details').length==="+paths[0].ids.length);
+  assert.equal(await evaluate("document.getElementById('common-theme').options.length"),themes.length+1);
+  assert.equal(await evaluate("document.getElementById('common-path').options.length"),paths.length+1);
+  assert.equal(await evaluate("document.getElementById('common-path').value"),'大模型应用开发');
+  await evaluate("document.getElementById('common-core').click()");
+  await wait("document.querySelectorAll('#common-results details').length===16");
+  await evaluate("document.getElementById('common-core').click()");
+  assert.deepEqual(await evaluate("Array.from(document.querySelectorAll('#common-results article'),el=>Number(el.dataset.commonId))"),paths[0].ids);
+  assert.equal(await evaluate("document.querySelector('#common-results .bank-answer').hidden"),true);
+  await evaluate("document.querySelector('#common-results summary').click();document.querySelector('#common-results .bank-reveal').click()");
+  await wait("!document.querySelector('#common-results .bank-answer').hidden");
+  const firstLesson=catalog.find(c=>c.id===paths[0].ids[0]);
+  await evaluate("document.querySelector('#common-results .bank-answer button').click()");
+  await wait("document.getElementById('trial-result').textContent.includes('本卡讲稿')");
+  assert.ok((await evaluate("document.getElementById('trial-result').textContent")).includes(firstLesson.answer));
+  await evaluate("document.querySelectorAll('#common-results .bank-followup-toggle')[1].click();document.querySelectorAll('#common-results .bank-followup')[1].querySelector('button').click()");
+  await wait("document.getElementById('trial-result').textContent.includes("+JSON.stringify(firstLesson.followups[1].answer)+")");
+  assert.ok((await evaluate("document.getElementById('trial-result').textContent")).includes(firstLesson.followups[0].question));
+  assert.equal(store.listHistory(owner).length,0);
+  await click('trial-close');
+  await evaluate("document.getElementById('common-reset').click()");
+  await wait("document.querySelectorAll('#common-results details').length==="+catalog.length);
+  await put('common-filter','#367');
+  await wait("document.querySelectorAll('#common-results [data-common-id]').length===1");
+  const firstButton="document.querySelector('[data-common-id=\"367\"] > button')";
+  await evaluate(firstButton+'.click()');
+  await wait(firstButton+".textContent==='启用'");
+  assert.ok(store.listDisabledCommon(owner).includes(367));
+  await evaluate(firstButton+'.click()');
+  await wait(firstButton+".textContent==='停用'");
+  assert.ok(!store.listDisabledCommon(owner).includes(367));
+  await put('common-filter','#1000001');
+  const practiceCard=catalog.find(item=>item.id===1000001);
+  await wait("document.querySelectorAll('#common-results .bank-followup-toggle').length===2");
+  await evaluate("document.querySelector('#common-results summary').click();document.querySelector('#common-results .bank-followup-toggle').click()");
+  assert.equal(await evaluate("document.querySelector('#common-results .bank-followup-toggle').getAttribute('aria-expanded')"),'true');
+  assert.ok((await evaluate("document.getElementById('common-results').textContent")).includes(practiceCard.followups[0].answer));
   await evaluate("document.getElementById('common-filter').value='RRF';document.getElementById('common-filter').dispatchEvent(new Event('input'))");
   const rrfTitles=await evaluate("[...document.querySelectorAll('#common-results summary')].map(el=>el.textContent)");
   assert.ok(rrfTitles.some(title=>title.includes(publicEntries.find(e=>e.id===23).question)));
@@ -211,6 +282,23 @@ async function run({app,win,store,dataPath,tray,trayMenu,settings}){
   await wait("document.getElementById('answer-kind').textContent==='回答完成' && document.getElementById('answer-question').textContent==='请你自我介绍一下'");
   assert.ok((await evaluate("document.getElementById('answer').textContent")).length>20);
   assert.equal(store.listHistory(profile.id)[0].citations.length,0);
+  assert.equal(await evaluate("document.getElementById('workspace-use-personal').checked"),true);
+  const personal=store.saveQA({profileId:owner,question:mcp.question,answer:'个人练习的合成原答。'});
+  await put('question',mcp.question);await click('ask');
+  await wait("document.getElementById('answer').textContent==='个人练习的合成原答。' && document.getElementById('answer-kind').textContent==='回答完成'");
+  const beforeSwitch=store.listHistory(owner)[0];
+  assert.equal(beforeSwitch.citations[0].sourceId,personal.id);
+  await click('workspace-use-personal');
+  assert.equal(await evaluate("document.getElementById('prep-use-personal').checked"),false);
+  await click('audio-pause');await wait('document.body.dataset.sessionState==="paused"');
+  await click('audio-pause');await wait('document.body.dataset.sessionState==="running"');
+  assert.equal(await evaluate("document.getElementById('workspace-use-personal').checked"),false);
+  await click('answer-retry-current');
+  await wait("document.getElementById('answer').textContent==="+JSON.stringify(mcp.answer)+" && document.getElementById('answer-kind').textContent==='回答完成'");
+  const [repeated,original]=store.listHistory(owner);
+  assert.equal(repeated.citations[0].sourceId,'common:'+mcp.id);
+  assert.deepEqual(original,beforeSwitch);assert.notEqual(repeated.requestId,original.requestId);
+  assert.equal(repeated.question,original.question);assert.deepEqual(repeated.conditions,{});
   await click('leave-meeting');
   await click('end-confirm');
   await wait('document.body.dataset.sessionState==="outside"');
@@ -226,7 +314,7 @@ async function run({app,win,store,dataPath,tray,trayMenu,settings}){
   assert.equal(await evaluate("document.getElementById('qa-project').value"),project);
   assert.equal(await evaluate("document.getElementById('qa-answer').value"),selected.answer);
   assert.equal(store.listQA(profile.id).length,beforeDraft,'Saving from history must start as an editable draft');
-  const studentChecks={resumeFileImported:true,selectedExcerptDraft:true,confirmedCardSaved:true,
+  const studentChecks={linkedCardTrial:true,publicChoicesAndFollowups:true,switchAndRetry:true,resumeFileImported:true,selectedExcerptDraft:true,confirmedCardSaved:true,
     pastePreviewReadOnly:true,duplicateSkipped:true,conflictKeptOriginal:true,offlineTrialNoHistory:true,reviewedAliasFastAnswer:true,
     historyDraftPreservedProject:true,publicQuestionsListed:publicEntries.length,publicQuestionFilter:true,publicMcpCitation:checkedSources[0],publicSourceCitations:checkedSources,
     localAnswerAndCitation:publicAnswer.citations[0].sourceId,missingPersonalEvidence:true,trialTopicSwitch:true};
@@ -299,7 +387,12 @@ async function runSubmissionCheck({app,win,store,dataPath,settings}){
   transcript('z','请详细解释一下',{revision:3});await sleep(800);assert.equal(history().length,2);assert.deepEqual(history()[0].submission,submitted);
   checks.push('Automatic partial-to-final submission retains fragment arrival order and immutable submitted revisions');
   await click('auto-question');
+  win.webContents.send('capture:result',{dataUrl:'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jW9sAAAAASUVORK5CYII='});
+  await wait("document.querySelectorAll('#images img').length===1");
   transcript('system-click','系统点击校验题',{end:0});await clickTranscript('系统点击校验题');await completed(3,'transcript-click');assert.equal(history()[0].submission.audioSource,'system');await checkLiveTime();
+  assert.equal(requests,0,'a transcript must not submit the preview');
+  await evaluate("document.querySelector('#images .image-tools button:last-child').click()");
+  checks.push('Transcript submission has no image even while a preview is present');
   transcript('mic-click','麦克风点击校验题',{source:'mic'});await clickTranscript('麦克风点击校验题');await completed(4,'transcript-click');assert.equal(history()[0].submission.audioSource,'mic');
   assert.ok((await evaluate("document.getElementById('answer-source').textContent")).includes('点击已确认转写 · 麦克风'));
   await click('ask');await completed(5,'manual');assert.equal(history()[0].submission.segments,undefined);
@@ -509,4 +602,4 @@ async function runSubmissionCheck({app,win,store,dataPath,settings}){
  app.quit();
 }
 if(require.main===module){try{const index=process.argv.indexOf('--verify');if(index<0||!process.argv[index+1])throw new Error('Usage: node portable-check.cjs --verify <portable-directory>');console.log(JSON.stringify(verifyPortable(process.argv[index+1]),null,2));}catch(error){console.error(error.message);process.exitCode=1;}}
-module.exports={verifyPortable,assertRuntime,run,runSubmissionCheck};
+module.exports={verifyWindowsExecutable,verifyPortable,assertRuntime,run,runSubmissionCheck};
