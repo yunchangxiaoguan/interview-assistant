@@ -1,6 +1,6 @@
 'use strict';
 
-const {chooseAnswer, classifyQuestion, catalog} = require('./common-bank.cjs');
+const {chooseAnswer, classifyQuestion, catalog, findCommonAnswer} = require('./common-bank.cjs');
 const {createHash} = require('node:crypto');
 // Only the local study action may select a teaching example by ID. The client never provides its answer.
 const studyCards=new Map(catalog.filter(e=>e.kind==='knowledge').map(card=>[card.id,{
@@ -153,17 +153,28 @@ function routeQuestion(store, value, {lookup=true, spoken=false, modelAvailable,
   const drills=require('./oral-series.cjs');
   // Match whole public prompts only. Saved answers and scoped requests take precedence.
   if(lookup&&!study&&!uncertainTerm&&!heard.length&&!value.confirmedProject&&!scoped&&!mixed&&
-     !employerQuestion&&!disabledCommon.size&&!Object.values(applicable).some(Boolean)&&
+     !employerQuestion&&!Object.values(applicable).some(Boolean)&&
      !(usePersonal&&Object.values(value.conditions||{}).some(Boolean))&&
      !retrieved.exactConflict&&!retrieved.metricConflict&&!retrieved.needsProjectClarification&&
      !retrieved.items.length&&retrieved.decision!=='direct'&&(practice||modelAvailable===true)&&
      (result.decision!=='direct'||['离线参考说法','公共题库快答'].includes(result.route))&&
      !drills.priorConstraint(history)){
-    const seriesAnswer=drills.publicAnswer(question,history);
+    // A disabled prompt blocks its own alternative spellings, not every other practice group.
+    const seriesAnswer=drills.publicAnswer(question,history,disabledCommon,findCommonAnswer);
     if(seriesAnswer&&result.route==='公共题库快答'){
       result={...result,series:seriesAnswer.series};
     }else if(seriesAnswer)return {question,topicQuestion:question,previous:[],result:{...seriesAnswer,knowledgeRevision:revision},
       applicable:{},resetConversation:seriesAnswer.series.index===0||!validContext,personalContext:false,topicChanged:false};
+  }
+  // Keep public explanations separate from saved answers, project facts and online requests.
+  if(practice&&lookup&&modelAvailable===false&&!study&&!uncertainTerm&&!heard.length&&!scoped&&!mixed&&
+     !employerQuestion&&!retrieved.personalIntent&&!retrieved.personalMetric&&!retrieved.items.length&&
+     !retrieved.exactConflict&&!retrieved.metricConflict&&!retrieved.needsProjectClarification&&
+     !value.confirmedProject&&!Object.values(applicable).some(Boolean)&&!drills.priorConstraint(history)&&
+     result.route==='离线参考说法'&&!disabledCommon.has(findCommonAnswer(question)?.id)){
+    const detail=require('./technical-response.cjs').technicalDetail(question,disabledCommon,spoken);
+    if(detail)return {question,topicQuestion:question,previous:[],result:{...detail,knowledgeRevision:revision},
+      applicable:{},resetConversation:!validContext||independent||!!retrieved.topicChanged,personalContext:false,topicChanged:!!retrieved.topicChanged};
   }
   // Plan subquestions before generation. No additional reads once a request
   // has been submitted, including the interrupted-cloud fallback.

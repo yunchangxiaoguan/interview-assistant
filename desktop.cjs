@@ -74,7 +74,7 @@ function createMainWindow({ preload, html, skipTaskbar = false, opacityPercent =
   return win;
 }
 
-function installScreenshotHandlers({ ipcMain, globalShortcut, getWindow, preload }) {
+function installScreenshotHandlers({ ipcMain, globalShortcut, getWindow, preload, enabled=true, onShortcut }) {
   const { desktopCapturer, screen } = require('electron');
   const gate = createTaskGate();
   let task = null;
@@ -120,7 +120,7 @@ function installScreenshotHandlers({ ipcMain, globalShortcut, getWindow, preload
     const image = pixelRect ? t.image.crop(pixelRect) : t.image;
     const size = image.getSize();
     if (image.isEmpty()) throw new Error('EMPTY_IMAGE');
-    const result = { requestId: id, imageIndex: 0, mime: 'image/png', ...size,
+    const result = { requestId: id, sessionId:t.sessionId, imageIndex: 0, mime: 'image/png', ...size,
       dataUrl: image.toDataURL(), displayId: String(t.display.id),
       pixelRect: pixelRect || { x: 0, y: 0, ...size }, capturedAt: t.capturedAt };
     finish(id);
@@ -154,6 +154,7 @@ function installScreenshotHandlers({ ipcMain, globalShortcut, getWindow, preload
     t.overlay.show(); t.overlay.focus();
   }
   function startCapture(options = {}) {
+    if (!enabled) return {status:'error',code:'OFFLINE'};
     if (disposed) return { status: 'error', code: 'DISPOSED' };
     if (task) return { status: 'busy', requestId: task.id };
     if (!options || !['region', 'screen'].includes(options.mode ?? 'region'))
@@ -165,7 +166,7 @@ function installScreenshotHandlers({ ipcMain, globalShortcut, getWindow, preload
     const main = getWindow();
     if (!main || main.isDestroyed()) return { status: 'error', code: 'WINDOW_UNAVAILABLE' };
     const id = randomUUID(); gate.begin(id);
-    task = { id, display, mode: options.mode ?? 'region', main, restoreMain: main.isVisible(),
+    task = { id, display, sessionId:options.sessionId, mode: options.mode ?? 'region', main, restoreMain: main.isVisible(),
       image: null, overlay: null, onMainClosed: () => cancelCapture() };
     task.timer = setTimeout(() => fail(id, 'CAPTURE_TIMEOUT', '截图等待超时，请重试。'), 60000);
     main.once('closed', task.onMainClosed);
@@ -197,7 +198,7 @@ function installScreenshotHandlers({ ipcMain, globalShortcut, getWindow, preload
   const onDisplayChange = () => cancelCapture();
   screen.on('display-removed', onDisplayChange);
   screen.on('display-metrics-changed', onDisplayChange);
-  const shortcutRegistered = globalShortcut.register(shortcut, () => startCapture({ mode: 'region' }));
+  const shortcutRegistered = enabled && globalShortcut.register(shortcut, onShortcut || (() => startCapture({ mode: 'region' })));
   function dispose() {
     if (disposed) return;
     disposed = true;

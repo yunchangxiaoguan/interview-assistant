@@ -48,10 +48,14 @@ function resolve(question,history=[]){
      group.id==='hybrid'&&parent.index===1&&parent.key.includes('混合检索'))return found;
  }
 }
-function publicAnswer(question,history){
+function publicAnswer(question,history,disabled,findCommon){
  const item=resolve(question,history);
  if(!item)return;
  const {group,index}=item,turn=group.turns[index];
+ if(disabled?.size){
+  const blocked=q=>disabled.has(findCommon(q)?.id);
+  if(blocked(question)||blocked(turn.q)||blocked(group.turns[0].q))return;
+ }
  return {decision:'direct',route:'本地口答练习 · '+group.title,items:[],answer:turn.lead+'\n\n'+turn.body,
    series:{id:group.id,index}};
 }

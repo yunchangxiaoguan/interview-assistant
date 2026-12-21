@@ -5,6 +5,7 @@ const {setTimeout: sleep} = require('node:timers/promises');
 const streams = new Map();
 process.argv.push('--self-test');
 process.env.DASHSCOPE_API_KEY = 'synthetic';
+process.env.DASHSCOPE_BASE_URL = 'https://ws-test.cn-beijing.maas.aliyuncs.com';
 require('./asr.cjs').createASR = options => ({
  start(identity) { streams.set(identity.source, t => options.onTranscript({...identity, ...t})); },
  stop() { return true; },

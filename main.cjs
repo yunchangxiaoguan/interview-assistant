@@ -176,13 +176,14 @@ async function boot() {
   const windowOpacity=openWindowOpacity(path.join(dataPath,'window-opacity.json'));
   win=createMainWindow({preload,html,skipTaskbar:trayAvailable(),opacityPercent:windowOpacity?.percent});
   installCapturePermissions(win.webContents.session,desktopCapturer,pathToFileURL(html).href);
-  capture=installScreenshotHandlers({ipcMain,globalShortcut,getWindow:()=>win,preload});
+  capture=installScreenshotHandlers({ipcMain,globalShortcut,getWindow:()=>win,preload,
+    enabled:!offlinePractice,onShortcut:()=>send('capture:shortcut')});
   if(process.platform==='win32'){
     const showHM=()=>{capture.cancelCapture();restoreWindow();};
     openShortcut=['Control+Alt+H','Control+Shift+F9'].find(key=>globalShortcut.register(key,showHM))??null;
     if(openShortcut&&trayAvailable())tray.setToolTip('HM · '+openShortcut.replace('Control','Ctrl')+' 唤起窗口');
   }
-  handle('app:info',()=>({version:app.getVersion(),platform:process.platform,trayAvailable:trayAvailable(),dataPath,protected:win.isContentProtected(),openShortcut,shortcutRegistered:capture.shortcutRegistered,asrConfigured:settings.get().asrKeyConfigured}));
+  handle('app:info',()=>({version:app.getVersion(),platform:process.platform,trayAvailable:trayAvailable(),dataPath,protected:win.isContentProtected(),openShortcut,shortcutRegistered:capture.shortcutRegistered,offlinePractice,asrConfigured:settings.get().asrKeyConfigured}));
   handle('audio:open-volume-mixer',async ()=>{
     if(process.platform!=='win32')throw Error('音量混合器仅适用于 Windows。');
     const error=await shell.openPath(path.join(process.env.SystemRoot,'System32','SndVol.exe'));
@@ -323,6 +324,7 @@ async function boot() {
   });
   handle('answer:cancel',value=>{stopAnswer(value?.requestId);return true;});
   handle('asr:start',async v=>{
+    if(offlinePractice)throw Error('离线练习不提供实时转写。');
     stopASR();
     if(!v || typeof v.sessionId!=='string' || !Number.isInteger(v.generation) || !Array.isArray(v.sources) || !v.sources.length || v.sources.some(s=>!['system','mic'].includes(s)))throw new Error('采集会话无效');
     const {createASR,resolveASRURL}=require('./asr.cjs');

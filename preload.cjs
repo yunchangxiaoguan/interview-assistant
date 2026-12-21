@@ -7,7 +7,7 @@ const channels = new Set(['window:to-tray','window:get-opacity','window:set-opac
   'history:list', 'history:delete', 'settings:get', 'settings:save', 'settings:check',
   'answer:start', 'answer:trial', 'answer:cancel', 'answer:first-sentence', 'capture:start', 'capture:displays', 'backup:export', 'backup:import',
   'asr:start', 'asr:stop','asr:finish','asr:dialect-sentence','audio:open-volume-mixer']);
-const events = new Set(['answer:event', 'capture:result', 'capture:cancelled', 'capture:error', 'asr:transcript', 'asr:drained','asr:status','review:error']);
+const events = new Set(['answer:event', 'capture:shortcut', 'capture:result', 'capture:cancelled', 'capture:error', 'asr:transcript', 'asr:drained','asr:status','review:error']);
 contextBridge.exposeInMainWorld('assistant', {
   invoke(channel, value) {
     if (!channels.has(channel)) throw new Error('不支持的操作');
