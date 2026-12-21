@@ -33,8 +33,9 @@
    </div>
   </div>
   <div class="window-controls">
+   <button class="bar-toggle" hidden data-icon="keyboard" aria-keyshortcuts="Alt+k" aria-pressed="false" title="打开顶部快捷键悬浮窗 · Alt+K">悬浮窗</button>
    <details id="window-info"><summary title="窗口保护与快捷键" aria-label="窗口保护与快捷键" data-icon="shield"></summary>
-    <div><div class="protection" id="protection">正在检查窗口保护</div><p>窗口不透明度可在盾牌旁的百分比菜单调整。</p><p>进入面试后，点「快捷键」查看常用操作。</p></div>
+    <div><div class="protection" id="protection">正在检查窗口保护</div><p>窗口不透明度可在盾牌旁的百分比菜单调整。</p><p>Alt + K 开关顶部悬浮窗。口答练习中可用 Alt + R 遮住答案，Alt + N 进入下一问。</p></div>
    </details>
    <label class="window-opacity" title="窗口不透明度" hidden><span class="sr-only">窗口不透明度</span><select class="window-opacity-choice"></select></label>
   </div>
@@ -71,10 +72,10 @@
     </div>
    </div>
    <div class="drill-bottom">
-    <button id="recite" data-icon="eye" aria-controls="drill-a"><span>遮住答案练一遍</span></button>
+    <button aria-keyshortcuts="Alt+r" title="遮答或显示原文 · Alt+R" id="recite" data-icon="eye" aria-controls="drill-a"><span>遮住答案练一遍</span></button>
     <button id="mark" data-icon="flag" aria-pressed="false"><span>加入重练</span></button>
     <button id="shuffle" data-icon="shuffle">随机一题</button>
-    <button id="next-turn" class="primary"><span>下一问</span><span data-icon="arrow"></span></button>
+    <button aria-keyshortcuts="Alt+n" title="下一问 · Alt+N" id="next-turn" class="primary"><span>下一问</span><span data-icon="arrow"></span></button>
    </div>
   </article>
   <div class="ask-desk">
@@ -97,13 +98,14 @@
 <section id="workspace" class="page" aria-label="面试现场">
 <div class="shortcut-strip">
  <strong id="work-mode">模拟面试</strong><span class="open-shortcut" hidden></span>
- <details id="key-menu"><summary data-icon="keyboard">快捷键</summary><div><span><kbd>Ctrl + P</kbd> 固定／解除固定</span><span><kbd>Ctrl + Enter</kbd> 发送问题</span><span id="capture-key"><kbd>Ctrl + Shift + S</kbd> 框选截图</span></div></details>
+ <button class="bar-toggle" hidden data-icon="keyboard" aria-keyshortcuts="Alt+k" aria-pressed="false" title="打开顶部快捷键悬浮窗 · Alt+K">悬浮窗</button>
+ <details id="key-menu"><summary data-icon="keyboard">快捷键</summary><div><span><kbd>Ctrl + P</kbd> 固定／解除固定</span><span><kbd>Ctrl + Enter</kbd> 发送问题</span><span><kbd>Alt + F</kbd> 专注阅读</span><span><kbd>Alt + K</kbd> 顶部悬浮窗</span><span id="capture-key"><kbd>Ctrl + Shift + S</kbd> 框选截图</span></div></details>
  <label class="window-opacity" title="窗口不透明度" hidden><span class="sr-only">窗口不透明度</span><select class="window-opacity-choice"></select></label><button class="tray-button" hidden>收起到托盘</button><button id="leave-meeting" data-icon="back">返回准备页</button>
 </div>
 <div class="meeting-grid">
 <section class="question-panel"><h2 data-icon="history">本场问题</h2><div id="question-list" aria-label="按题名回看"></div><div class="answer-navigation"><button id="answer-prev" disabled>上一题</button><span id="answer-position" class="muted"></span><button id="answer-next" disabled>下一题</button><button id="answer-latest" disabled>最新</button></div><label class="pin-control"><input type="checkbox" id="pin-answer"> 固定当前答案</label></section>
 <div class="answer-column">
-<article class="answer-card"><div class="section-head"><h2 class="coach-name"><img class="coach-icon" src="assistant-avatar.svg" width="34" height="34" alt="">二哥陪练<span class="sr-only"> · 当前回答</span></h2><div class="read-tools" role="group" aria-label="阅读选项"><button id="line-only" aria-pressed="false" hidden>只看首句</button><button id="larger-type" aria-pressed="false">大字</button><button id="focus-mode" aria-pressed="false">专注</button></div><span id="answer-kind" class="tag">等待提问</span></div>
+<article class="answer-card"><div class="section-head"><h2 class="coach-name"><img class="coach-icon" src="assistant-avatar.svg" width="34" height="34" alt="">二哥陪练<span class="sr-only"> · 当前回答</span></h2><div class="read-tools" role="group" aria-label="阅读选项"><button id="line-only" aria-pressed="false" hidden>只看首句</button><button id="larger-type" aria-pressed="false">大字</button><button aria-keyshortcuts="Alt+f" title="切换专注 · Alt+F" id="focus-mode" aria-pressed="false">专注</button></div><span id="answer-kind" class="tag">等待提问</span><button id="fact-source" type="button" aria-controls="answer-details" title="核对本题引用的资料" hidden>查看依据</button></div>
 <section id="ready-card" aria-labelledby="ready-title" hidden>
  <span class="ready-symbol" data-icon="wave"></span>
  <h2 id="ready-title"></h2>
@@ -127,7 +129,7 @@
 <details id="answer-details" hidden><summary>查看回答来源与详情</summary><div id="answer-project" class="muted"></div><div id="citations" class="citations"></div><div id="answer-source" class="muted"></div><div id="answer-personal" class="muted"></div><div id="answer-offline-reason" class="muted" hidden></div><div id="timing" class="muted"></div></details></article>
 <div class="composer"><div id="images" class="images"></div>
 <div class="entry-row"><label class="sr-only" for="question">当前问题</label><textarea id="question" rows="1" placeholder="输入或修正问题…"></textarea><button id="ask" class="primary" data-icon="send" title="发送并生成回答">发送</button></div>
-<div class="composer-actions"><label class="personal-control"><input id="workspace-use-personal" type="checkbox" checked> 按需参考个人资料</label><label><input id="followup" type="checkbox" checked> 关联上文</label><button id="clear-context">新话题</button><button id="answer-cancel">停止生成</button><details class="capture-tools"><summary>截图提问</summary><div><select id="display" aria-label="截图显示器"></select><button id="capture-region">框选截图</button><button id="capture-screen">整屏截图</button><button id="recognize-images" disabled>仅识别题干</button><p class="hint">截图先在本地预览；识别或发送时提交，最多 4 张。</p></div></details></div></div>
+<div class="composer-actions"><label class="personal-control"><input id="workspace-use-personal" type="checkbox" checked> 按需参考个人资料</label><label><input id="followup" type="checkbox" checked> 关联上文</label><button title="断开前面的问答，重新开始一个话题" id="clear-context">新话题</button><button id="answer-cancel">停止生成</button><details class="capture-tools"><summary>截图提问</summary><div><select id="display" aria-label="截图显示器"></select><button id="capture-region">框选截图</button><button id="capture-screen">整屏截图</button><button id="recognize-images" disabled>仅识别题干</button><p class="hint">截图先在本地预览；识别或发送时提交，最多 4 张。</p></div></details></div></div>
 <p id="review-indicator" class="muted" role="status" hidden></p>
 <footer class="meeting-footer"><span class="session-status"><strong id="session-label">未开始</strong><time id="session-clock">00:00</time></span><button class="primary" id="audio-start" aria-describedby="ready-title ready-note">开始面试</button><button id="recording-now" class="primary" hidden>导出本场录音</button><button id="review-now" hidden>导出复盘包</button><button id="audio-end" disabled>结束面试</button><button id="audio-pause" disabled>暂停</button><button id="type-instead" hidden>本场改用打字</button></footer></div>
 <aside id="manual-side" hidden><h2 data-icon="bubble">继续练习</h2><p class="coach-motto">面试有二哥，求职有底气。</p><div id="practice-links"></div><p class="muted">点击只填入问题，核对后再发送。</p><div class="manual-privacy" id="manual-privacy"></div></aside>
@@ -294,4 +296,14 @@
  <div id="find-list" role="listbox" aria-label="搜索结果"></div>
  <div class="finder-foot"><span id="find-status" role="status"></span><span>↑ ↓ 选择　Enter 打开</span></div>
 </dialog>
-<dialog id="end-dialog" aria-labelledby="end-title"><h2 id="end-title">结束本场面试？</h2><p>结束后停止计时。本场已完成的回答可在面试记录中回看。</p><div class="dialog-actions"><button id="end-dismiss" autofocus>继续面试</button><button id="end-confirm">结束面试</button></div></dialog><dialog id="image-dialog"><button id="image-close">关闭预览</button><img id="image-preview" alt="截图放大预览"></dialog><dialog id="profile-dialog"><form id="profile-form"><h2>新建人物资料</h2><label>人物名称<input id="profile-name" maxlength="100" required></label><div><button type="button" id="profile-dismiss">取消</button> <button class="primary" type="submit">创建</button></div></form></dialog><script type="module" src="ui.js"></script></body></html>
+<dialog id="end-dialog" aria-labelledby="end-title"><h2 id="end-title">结束本场面试？</h2><p>结束后停止计时。本场已完成的回答可在面试记录中回看。</p><div class="dialog-actions"><button id="end-dismiss" autofocus>继续面试</button><button id="end-confirm">结束面试</button></div></dialog><dialog id="image-dialog"><button id="image-close">关闭预览</button><img id="image-preview" alt="截图放大预览"></dialog><dialog id="profile-dialog"><form id="profile-form"><h2>新建人物资料</h2><label>人物名称<input id="profile-name" maxlength="100" required></label><div><button type="button" id="profile-dismiss">取消</button> <button class="primary" type="submit">创建</button></div></form></dialog><script type="module" src="ui.js"></script><dialog id="redo-session" aria-labelledby="redo-title">
+ <div class="redo-heading"><img src="assistant-avatar.svg" alt="" width="44" height="44"><div><strong id="redo-title">从这题再练</strong><div id="redo-pos"></div></div>
+ <button id="redo-close" aria-label="关闭重练">关闭</button></div>
+ <div class="redo-main">
+ <div id="redo-before"></div><h2 id="redo-question" tabindex="-1"></h2>
+ <div id="redo-hint">先自己说一句结论，再解释原因和怎么验证。</div>
+ <div id="redo-compare" hidden><b>当时的参考回答 · 请核对事实</b><p id="redo-answer"></p></div></div>
+ <div class="redo-actions"><small>仅本机查看，不录音，不发送给模型</small>
+ <button id="redo-prev">上一题</button><button id="redo-reveal" class="primary" aria-expanded="false" aria-controls="redo-compare">看原回答</button><button id="redo-next">下一题</button></div>
+</dialog>
+</body></html>

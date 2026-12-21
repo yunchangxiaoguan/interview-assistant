@@ -453,3 +453,52 @@ body[data-session-state=running] :is(#work-mode,.session-status strong):before{b
  .journey-head img{width:92px;height:92px}
  #journey-steps button{padding-block:10px}
 }
+/* Toolbar, selection feedback and private session rehearsal */
+button,select,summary{transition:background-color .14s ease,color .14s ease,border-color .14s ease,box-shadow .14s ease,transform .12s ease}
+button:not(:disabled):active{transform:translateY(1px);box-shadow:inset 0 2px 4px #122e2422}
+button:disabled{cursor:not-allowed}
+button.primary:not(:disabled){background:linear-gradient(155deg,#1a7053,#10503f);border-color:#13533e;box-shadow:0 2px 5px #0d50331c,inset 0 1px #ffffff1f}
+button.primary:hover:not(:disabled){background:#114b39;box-shadow:0 4px 11px #145c4629;transform:translateY(-1px)}
+button.primary:not(:disabled):active{transform:translateY(1px);box-shadow:inset 0 2px 5px #052a2173}
+:is(input,select,textarea):not(:disabled):hover{border-color:#87ae9e}
+select:not(:disabled){cursor:pointer}
+select:focus-visible,input:not([type=checkbox]):focus-visible,textarea:not(#direct-text,#question):focus-visible{border-color:var(--accent);box-shadow:0 0 0 4px #145c4614}
+:is(.session-row,.personal-control,.composer-actions,.pin-control) label:has(input[type=checkbox]:not(:disabled)),label:is(.personal-control,.pin-control){cursor:pointer}
+:is(.session-row,.personal-control,.composer-actions,.pin-control) input[type=checkbox]{box-shadow:inset 0 0 0 1px #284c3920;background:#798e85;transition:box-shadow .15s,background .15s}
+:is(.session-row,.personal-control,.composer-actions,.pin-control) input[type=checkbox]:checked{background:var(--accent)}
+:is(.session-row,.personal-control,.composer-actions,.pin-control) input[type=checkbox]:hover:not(:disabled){box-shadow:0 0 0 4px #145c461a}
+:is(.session-row,.personal-control,.composer-actions,.pin-control) input[type=checkbox]:checked:before{background:white;box-shadow:0 1px 3px #07302145}
+:is(.pin-control,.personal-control):has(input:checked),.composer-actions label:has(input:checked){color:var(--dark);font-weight:600}
+#turns,.read-tools{background:#edf3ef;box-shadow:inset 0 0 0 1px #dfe9e2}
+#turns button[aria-pressed=true],.read-tools button[aria-pressed=true]{background:#fff;color:var(--dark);box-shadow:0 1px 4px #10352b1a,inset 0 0 0 1px #b8d7c5;font-weight:650}
+#turns button[aria-pressed=true]::before{content:"";display:inline-block;vertical-align:2px;width:6px;height:6px;margin-right:6px;border-radius:100%;background:#19845d}
+#question-list button:is(.active,[aria-current=true],[aria-pressed=true]),.app-sidebar .nav.active{box-shadow:inset 3px 0 var(--accent)}
+#drill-types button[aria-pressed=true]{border-color:#a9cab8;box-shadow:0 2px 5px #122a2210}
+button.bar-toggle{height:34px;padding:5px 10px;gap:6px;font-size:13px;font-weight:600;color:#145c46;background:#f4faf6;border:1px solid #c7ded2;border-radius:9px;white-space:nowrap}
+.window-controls .bar-toggle{margin-right:7px}
+#workspace .shortcut-strip .bar-toggle{margin-left:auto}
+#workspace .bar-toggle:not([hidden])+#key-menu{margin-left:0}
+button.bar-toggle:hover:not(:disabled){background:#e2f2e8;border-color:#97bda9}
+button.bar-toggle[aria-pressed=true]{background:#dcefe4;border-color:#4e9678;box-shadow:inset 0 0 0 1px #519b7725}
+button.bar-toggle[aria-pressed=true]::after{content:"";width:6px;height:6px;border-radius:100%;background:#147d59}
+#workspace #key-menu>div{width:248px;z-index:9}
+#answer.verify-role{border-left:3px solid #cf983e;padding:12px 17px;background:#fffaed;border-radius:4px 10px 10px 4px}
+#answer.verify-role strong{color:#754614}
+#history-list .redo-start{color:#11533f;background:#edf7f1;border-color:#b5d7c4;font-weight:650;margin-right:6px}
+#history-list .redo-start:hover{background:#dcefe2;border-color:#82b298}
+#redo-session{width:min(720px,92vw);max-height:86vh;padding:0;border:1px solid #d7e6dc;color:var(--ink)}
+#redo-session[open]{display:flex;flex-direction:column}
+.redo-heading,.redo-actions{display:flex;align-items:center;gap:12px;background:#f5f9f6;padding:16px 24px}
+.redo-heading{border-bottom:1px solid var(--line)}.redo-heading img{border-radius:12px}.redo-heading strong{font-size:17px;color:var(--dark)}
+#redo-close{margin-left:auto}.redo-actions{border-top:1px solid var(--line);gap:8px;flex-wrap:wrap}
+.redo-actions small,#redo-pos{font-size:13px;color:var(--muted);margin-right:auto}
+.redo-main{overflow:auto;min-height:0;padding:24px 30px;overflow-wrap:anywhere;line-height:1.8}
+#redo-before{color:var(--muted);line-height:1.65;margin-bottom:15px}
+#redo-question{font-size:22px;line-height:1.6;outline:none;margin-bottom:18px}
+#redo-hint,#redo-compare{padding:16px;background:#eef6f1;border-radius:8px;border-left:3px solid #26845b;color:#12563f}
+#redo-compare p{margin:7px 0 0;color:var(--ink);white-space:pre-wrap;font-size:17px}
+@media(max-width:1120px){.window-controls .bar-toggle{padding:4px 8px;margin-right:2px}.bar-toggle .icon{display:none}#workspace .shortcut-strip{gap:7px;padding-inline:12px}#turns button{padding-inline:13px}}
+@media(prefers-reduced-motion:reduce){button,select,input,textarea,summary,input:before{transition:none!important;transform:none}button:is(:hover,:active):not(:disabled){transform:none!important}}
+#fact-source{max-width:min(13vw,160px);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:1px solid #d1e2d8;color:var(--accent);font-size:12px;padding:3px 8px;background:#f6faf7}
+#fact-source:hover{background:var(--soft);border-color:#9fc5b2}
+#fact-source:before{content:"↗ ";font-size:13px}

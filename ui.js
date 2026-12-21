@@ -156,6 +156,7 @@ function showPage(name){
  if(activePage==='settings')discardTypedKeys();
  if(name!=='history'&&activePage==='history')stopHistoryPlayback();
  activePage=name;
+ if(windowsReview)void call('bar:page',name).catch(e=>notice(e.message));
  studio?.page(name);document.body.classList.toggle('meeting',name==='workspace');document.querySelectorAll('.page').forEach(e=>e.classList.toggle('active',e.id===name));document.querySelectorAll('.nav').forEach(e=>e.classList.toggle('active',e.dataset.page===name));$('page-title').textContent={prepare:'口答练习',workspace:'面试现场',knowledge:'知识库与问答',history:'面试记录',settings:'服务设置'}[name];}
 document.querySelectorAll('.nav').forEach(b=>b.onclick=action(async()=>{if(phase!=='outside')return;notice();showPage(b.dataset.page);if(b.dataset.page==='knowledge')await openKnowledge();if(b.dataset.page==='history')await refreshHistory();if(b.dataset.page==='settings')await loadSettings();}));
 async function refreshProfiles(selected=profileId){const profiles=await call('profiles:list');$('profile').replaceChildren();for(const p of profiles){const o=document.createElement('option');o.value=p.id;o.textContent=p.name;$('profile').append(o);}profileId=profiles.find(p=>p.id===selected)?.id || profiles[0]?.id;$('profile').value=profileId || '';syncPrepProfile();}
@@ -302,7 +303,12 @@ function paintAnswerBody(view,text){
    node._body=text;
    return;
  }
- const lead=show&&text.match(/^[^。！？!?\n]{2,110}[。！？!?]/u)?.[0];
+ let lead=show&&text.match(/^[^。！？!?\n]{2,110}[。！？!?]/u)?.[0];
+ // A bare yes/no is not enough for reading practice. Keep the source text intact.
+ if(lead&&/^(?:不是|是的|可以|不可以|不一定|不完全是|不是一回事|不能|对的|没错|当然可以)[。！!]$/u.test(lead)){
+   const detail=text.slice(lead.length).match(/^\s*[^。！？!?\n]{4,106}[。！？!?]/u)?.[0];
+   lead=detail?lead+detail:null;
+ }
  if(lead&&document.createTextNode&&!/^[\s#`*]|https?:\/\//u.test(lead)){
    const strong=document.createElement('strong');strong.className='answer-opening';strong.textContent=lead;
    const rest=text.slice(lead.length);
@@ -317,16 +323,25 @@ function paintAnswerBody(view,text){
 function paintView(){const view=selectedView,index=view?.index??-1;
  paintCoach(view);
  const masked=view?.coach&&!view.coach.revealed;
- const pendingQuestion=/需要澄清|未覆盖|仅提示|相近题参考/.test(view?.route||'');
+ const verifyRole=/^请核对(?:本人分工|项目模型)$/u.test(view?.route||'');
+ const pendingQuestion=/请核对本人分工|请核对项目模型|需要澄清|未覆盖|仅提示|相近题参考/.test(view?.route||'');
  const showGuide=!!((offlineDrafts||pendingQuestion||/^口述参考/.test(view?.route||''))&&view?.mode!=='recognize'&&view?.completed&&!masked&&view.text?.trim());
  const tucked=showGuide&&!!view.hideSpoken;
  $('spoken-guide').hidden=!showGuide;
- $('spoken-label').textContent=showGuide?(pendingQuestion?'需要澄清':'口述回答'):'';
+ $('spoken-label').textContent=showGuide?(verifyRole?'先核对资料 · 练习提示':pendingQuestion?'需要澄清':'口述回答'):'';
  $('spoken-toggle').textContent=tucked?'展开参考':'收起参考';
  $('spoken-toggle').setAttribute('aria-expanded',String(!tucked));
  $('answer').hidden=tucked;
+ $('answer').classList.toggle('verify-role',verifyRole&&!masked);
  const output=masked||tucked?null:view;
  $('answer-details').hidden=!output;
+ const proof=$('fact-source');
+ if(proof){
+  const verified=output?.citations?.some(x=>x.evidenceType==='本人确认项目卡'||x.evidenceType==='简历项目原文');
+  proof.hidden=!verified;
+  if(verified){proof.textContent=output.project||'查看项目依据';proof.title='核对本题引用的资料 · '+proof.textContent;}
+  else{proof.textContent='';proof.title='核对本题引用的资料';}
+ }
  if(answerSource._view!==view)$('answer-details').open=false;
  if(answerSource._view!==view||answerSource._submission!==view?.submission){answerSource.replaceChildren();if(view){answerSource.append(submissionLabel(view)+(view.voiceTurn?.revision>1?' · 题干已更新（第 '+view.voiceTurn.revision+' 版）':''));const details=submissionDetails(view.submission);if(details)answerSource.append(details);}answerSource._view=view;answerSource._submission=view?.submission;}
  $('pin-answer').disabled=!view;$('answer-cancel').disabled=phase!=='running'||!view||view.finished;
@@ -454,7 +469,7 @@ function routingInput(view,linked){
   return messages;
  }):[];
  return {contextFloor,previous,context:{profileId,sessionId:meetingId,usePersonal:view.usePersonal,
-  knowledgeRevision:latest?.routing.knowledgeRevision,...(view.usePersonal?{project:latest?.routing.project}:{})}};
+  knowledgeRevision:latest?.routing.knowledgeRevision,...(view.usePersonal&&linked?{project:latest?.routing.project,returnProject:latest?.routing.returnProject}:{})}};
 }
 function voiceView(turn){return turn&&answerViews.findLast(view=>view.index>=contextStart&&view.voiceTurn?.id===turn.id&&view.speech.generation===audio.generation);}
 function hasInputDraft(){return !!$('question').value.trim()&&(!!transcriptDraft||$('question').value!==submittedInput);}
@@ -1978,7 +1993,39 @@ function paintReviewPanel(data){
  if(data.tracks.includes('system'))$('review-source').value='system';
  $('review-position').max=Math.max(0,data.duration-1);setReviewPosition(0);
 }
+function replaySession(turns,start){
+ const dlg=$('redo-session');
+ let index=start;
+ if(index<0||dlg.open)return;
+ stopHistoryPlayback();
+ function reveal(on){
+  $('redo-compare').hidden=!on;$('redo-hint').hidden=on;
+  $('redo-answer').textContent=on?turns[index].answer:'';
+  $('redo-reveal').textContent=on?'再说一遍':'看原回答';
+  $('redo-reveal').setAttribute('aria-expanded',String(on));
+ }
+ function draw(){
+  const row=turns[index];
+  $('redo-pos').textContent='本场第 '+(index+1)+' / '+turns.length+' 题';
+  $('redo-question').textContent=row.question;
+  $('redo-before').hidden=index===0;
+  $('redo-before').textContent=index?'上一问　'+turns[index-1].question:'';
+  $('redo-prev').disabled=index===0;$('redo-next').disabled=index===turns.length-1;
+  reveal(false);$('redo-question').focus();dlg.querySelector('.redo-main').scrollTop=0;
+ }
+ $('redo-prev').onclick=()=>{if(index>0){index--;draw()}};
+ $('redo-next').onclick=()=>{if(index+1<turns.length){index++;draw()}};
+ $('redo-reveal').onclick=()=>reveal($('redo-compare').hidden);
+ $('redo-close').onclick=()=>dlg.close();
+ dlg.onclose=()=>{
+  for(const id of ['redo-before','redo-question','redo-answer','redo-pos'])$(id).textContent='';
+  for(const id of ['redo-reveal','redo-close','redo-prev','redo-next'])$(id).onclick=null;
+  dlg.onclose=null;
+ };
+ dlg.showModal();draw();
+}
 function clearHistoryView(){
+ if($('redo-session')?.open)$('redo-session').close();
  ++historyEpoch;++historyDetailEpoch;historyData=historyReview=null;stopHistoryPlayback();paintReviewPanel(null);
  $('history-text-export').hidden=true;
  $('history-list').replaceChildren();$('history-lines').replaceChildren();$('history-transcript').hidden=true;
@@ -2088,6 +2135,12 @@ function paintHistoryContent(){
    historyText('small',[row.answerRoute,submissionLabel(row),historyTiming(row),new Date(row.createdAt).toLocaleString()].filter(Boolean).join(' · ')));
   p.textContent=row.answer;d.append(s,p);
   const details=submissionDetails(row.submission);if(details)d.append(details);
+  const retry=button('从这题再练',()=>{
+   if(owner!==profileId||owner!==$('profile').value||phase!=='outside'||data!==historyData||detailEpoch!==historyDetailEpoch)return;
+   const turns=row.sessionId?rows.filter(r=>r.sessionId===row.sessionId).reverse():[row];
+   replaySession(turns,turns.indexOf(row));
+  });
+  retry.className='redo-start';d.append(retry);
   d.append(button('存为我的问答',async()=>{
    if(owner!==profileId||owner!==$('profile').value)return;
    if(data!==historyData||detailEpoch!==historyDetailEpoch||sessionId!==$('history-session').value)return;
@@ -2245,11 +2298,42 @@ async function initWindowOpacity(){
   choice.parentElement.hidden=false;
  }
 }
+function bindShortcutBar(){
+ $('fact-source').onclick=()=>{
+  const info=$('answer-details');
+  if(!info.hidden){info.open=true;info.querySelector('summary').focus();info.scrollIntoView({block:'nearest'});}
+ };
+ const buttons=[...document.querySelectorAll('.bar-toggle')];
+ const toggle=action(()=>call('bar:toggle'));
+ for(const b of buttons){b.hidden=false;b.onclick=toggle;}
+ api.on('bar:visibility',opened=>{
+  for(const b of buttons){
+   b.setAttribute('aria-pressed',String(opened));
+   b.title=(opened?'关闭':'打开')+'顶部快捷键悬浮窗 · Alt+K';
+  }
+ });
+ const run=id=>{
+  if(document.querySelector('dialog[open]'))return;
+  const b=$(id);
+  if(!b||b.disabled||(!b.checkVisibility()&&id!=='pin-answer'))return;
+  if(id==='question')b.focus();else b.click();
+ };
+ api.on('bar:action',({state,id})=>{if(state===activePage)run(id);});
+ document.addEventListener('keydown',e=>{
+  if(e.defaultPrevented||!e.altKey||e.ctrlKey||e.shiftKey||e.metaKey||e.isComposing||e.keyCode===229||document.querySelector('dialog[open]'))return;
+  const id=e.code==='KeyK'?'bar':activePage==='prepare'?({KeyN:'next-turn',KeyR:'recite'})[e.code]:
+   activePage==='workspace'&&e.code==='KeyF'?'focus-mode':null;
+  if(!id)return;
+  e.preventDefault();if(!e.repeat){if(id==='bar')toggle();else run(id);}
+ });
+}
 async function init(){
   showPage('prepare');setPhase('outside');syncPersonalControls();await refreshProfiles();
   const info=await call('app:info');
   windowsReview=info.platform==='win32';
   if(windowsReview){
+    bindShortcutBar();
+    if(!info.shortcutRegistered)$('capture-key').hidden=true;
     for(const hint of document.querySelectorAll('.open-shortcut')){
       if(info.openShortcut){
         const key=document.createElement('kbd');

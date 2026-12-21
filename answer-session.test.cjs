@@ -27,6 +27,7 @@ async function harness(t,saveTarget){
       showErrorBox:(label,msg)=>assert.fail(msg),
       showSaveDialog:async()=>saveTarget?{filePath:saveTarget}:{canceled:true}
     }},
+    './shortcut-window.cjs':{installBar({owner}){assert.equal(owner,win)}},
     './desktop.cjs':{createMainWindow:()=>win,openWindowOpacity:()=>null,installScreenshotHandlers:()=>({})},
     './capture-main.cjs':{installCapturePermissions(){}},
     './settings.cjs':{openSettings:()=>({get:()=>({keyConfigured:true}),secrets:()=>config})},

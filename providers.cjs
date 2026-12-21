@@ -146,6 +146,7 @@ function hasSourceContradiction(answer,items=[],context={}) {
     .replace(/^ {0,3}>[^\n]*/gmu,'…')
     .replace(/“[^“”]*”|「[^「」]*」|‘[^‘’]*’|"[^"\n]*"/gu,'…')
     .replace(/(?:(?:面试官|候选人|对方|他|她)(?:说|写道|问道?|原话)|(?:语法|引用格式)示例)[：:][^。！？；\n]*/gu,'…');
+  if(/[\[【（<](?:根据|请填|填写|待填|请补)[^\n\]】）>]{0,44}(?:简历|模块|项目卡|本人|职责|补充|内容|填写)[^\n\]】）>]{0,24}[\]】）>]/u.test(prose))return true;
   const linkLabels=new Set(Array.from(prose.matchAll(/^ {0,3}\[(\d+)\]:[ \t]*\S/gmu),m=>m[1]));
   for(const match of prose.matchAll(/(?:\[\d+\])+/gu)){
     const numbers=match[0].match(/\d+/gu);

@@ -307,6 +307,9 @@ export function isQuestion(text, hasRecentQuestion = false) {
   const unquoted = spokenForm(prompt).replace(quotes,
     quote => /[。！？!?][”」"]$/.test(quote) ? '引文。' : '引文');
   const reading = unquoted.replace(topicChange, '');
+  if(reading.length<=260&&/^(?:嗯[，,]?|那|你们|你|您)/u.test(reading)&&
+    /压缩|摘要/u.test(reading)&&/你们?自己.{0,10}(?:写|实现|做)/u.test(reading)&&
+    /(?:并不是说|还是|或者).{0,65}中间件/u.test(reading)&&!/(?:他|她|之前|刚才)问|你们说过|不用回答/u.test(reading))return true;
   return reading.split(/[。！!；;\n]+|(?<=[？?])(?=[^？?])/).some(part => {
     const sentence = withoutChatter(part.trim());
     if (!sentence || incompleteTail(sentence)) return false;
@@ -335,7 +338,7 @@ export function isQuestion(text, hasRecentQuestion = false) {
         if (!/我(?:慢慢|来|待会|一会儿?)说/.test(clause)) return true;
         continue;
       }
-      if (/呢[？?]*$/.test(clause)) { if (hasRecentQuestion) return true; continue; }
+      if (/呢[？?]*$/.test(clause)) { if (hasRecentQuestion || /^(?:Python|Java(?:Script)?|TypeScript|Go|Rust|C\+\+|LangGraph|Redis|SQL|MySQL|React)\s*(?:中|里)?的[\p{Script=Han}a-zA-Z0-9_]{2,18}呢[？?]$/iu.test(clause)) return true; continue; }
       if (/[？?]|[吗么嘛]$|(?:区别|差异|优缺点|实现原理|工作原理)$/.test(clause)) return true;
     }
     return false;

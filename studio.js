@@ -359,11 +359,14 @@ export function mountStudio({direct,insert,related}){
    nearby++;relatedNode.open=false;results.replaceChildren();
   }
   relatedNode.hidden=!canBrowse;query=canBrowse?view.question:'';
-  const finished=view?.mode==='answer'&&view.completed&&!/澄清|未覆盖|仅提示|相近题/.test(view.route||'');
+  const finished=view?.mode==='answer'&&view.completed&&!/核对本人分工|核对项目模型|澄清|未覆盖|仅提示|相近题/.test(view.route||'');
   const lead=finished&&$('answer')._lead;
   const canShorten=!!lead&&view.text.length>lead.textContent.length&&!/`{3}/.test(view.text);
   if(!canShorten||selected!==view?.requestId||!lines.length){
    lines=canShorten?view.text.split(/(?<=[。！？!?])(?!(?:[”’」』]|[。！？!?]))|(?<=[。！？!?][”’」』])|(?<=\.)\s+(?=[A-Z])/u).map(s=>s.trim()).filter(Boolean):[];
+   if(lines.length>1&&lead.textContent.length>lines[0].length&&lead.textContent.trim().endsWith(lines[1])){
+    lines.splice(0,2,lead.textContent.trim());
+   }
    readLine(-1);
   }
   $('line-only').hidden=lines.length<2;

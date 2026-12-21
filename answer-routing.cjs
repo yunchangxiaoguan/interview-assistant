@@ -20,6 +20,7 @@ function selectStudyPart(study,question,owner,disabled) {
     items:[{kind:'study',title,text:part.answer,sourceId:'study:'+card.id+':'+index,
       sourceRevision:card.studyRevision.slice(0,10)}]};
 }
+const support=require('./turn-support.cjs');
 const {buildMessages} = require('./providers.cjs');
 const {splitPracticeQuestion}=require('./practice-response.cjs');
 const {finalAnswer}=require('./spoken-response.cjs');
@@ -88,6 +89,21 @@ function routeQuestion(store, value, {lookup=true, spoken=false, modelAvailable,
     discussionProject:validContext&&!independent?context.project:undefined,
     previousQuestions:previous.filter(p=>p.role==='user'&&p.content.length<=8000).slice(-3).map(p=>p.content)
   }) : {knowledgeRevision:revision,decision:'none',items:[],...currentIntent};
+  // Restore only a verified, recent subject for a personal follow-up. A technical
+  // interlude gets no project material itself. Never restore prior model prose.
+  const anchor=validContext&&usePersonal&&lookup&&!independent&&!heard.length&&!value.confirmedProject&&
+    (context.project||context.returnProject);
+  const returning=typeof anchor==='string'&&anchor.length<=150&&
+    (!applicable.project||applicable.project===anchor)&&support.reference(question)&&
+    !retrieved.projectExplicit&&!retrieved.needsProjectClarification&&!retrieved.topicChanged&&!retrieved.exactConflict&&!retrieved.metricConflict&&
+    !retrieved.mixedScenario&&!retrieved.businessScenario&&retrieved.decision!=='direct'&&
+    !retrieved.items.some(i=>i.kind==='qa'||i.kind==='document'&&retrieved.resolvedProject!==anchor);
+  if(returning){
+    const bound=store.search(profileId,'关于'+anchor+'：'+question,{conditions:applicable,spoken,
+      practice:practice&&modelAvailable===false,confirmedProject:anchor});
+    if(bound.resolvedProject===anchor&&!bound.exactConflict&&!bound.metricConflict&&!bound.needsProjectClarification&&
+       bound.items.some(i=>i.kind==='document'&&/本人确认项目卡|简历项目原文/u.test(i.evidenceType)))retrieved=bound;
+  }
   const publicHistory=previous.filter(p=>p.role==='user'&&!privateTurn(p)).slice(-3);
   const lastQuestion=previous.findLast(p=>p.role==='user');
   if(usePersonal&&lastQuestion?.personal&&isCompanyQuestion(lastQuestion.content)&&
@@ -151,6 +167,37 @@ function routeQuestion(store, value, {lookup=true, spoken=false, modelAvailable,
     result={...retrieved,route:retrieved.items.length?'结合已核岗位资料生成':'模型生成'};
   }
   const drills=require('./oral-series.cjs');
+  const interlude=lookup&&usePersonal&&validContext&&!independent&&!heard.length&&context.project&&
+    !scoped&&!retrieved.topicChanged&&!retrieved.needsProjectClarification&&support.interlude(question);
+  const returnProject=interlude?context.project:undefined;
+  if(lookup&&!study&&!mixed&&!uncertainTerm&&!employerQuestion&&!heard.length&&!retrieved.exactConflict&&
+      !retrieved.metricConflict&&!retrieved.needsProjectClarification&&retrieved.decision!=='direct'&&
+      (practice||modelAvailable===true)){
+    let localReply=!drills.priorConstraint(history)&&support.reviewedAnswer(question,retrieved);
+    // Missing online metrics can only be explained by a card explicitly saying
+    // it has not launched. Scope the lookup to the same enabled project.
+    if(!localReply&&returning&&retrieved.personalMetric&&!retrieved.items.length&&
+       /上线后.{0,16}(?:采纳率|命中率|准确率|成功率|转化率|召回率)/u.test(question)&&!drills.priorConstraint(history)){
+      const facts=store.search(profileId,'关于'+anchor+'：这个项目上线了吗？',{confirmedProject:anchor,conditions:applicable});
+      if(facts.resolvedProject===anchor&&!facts.exactConflict&&!facts.metricConflict&&!facts.needsProjectClarification&&
+         facts.items.length===1&&facts.items[0].evidenceType==='本人确认项目卡'){
+        const card=facts.items[0];
+        const stage=card.text.split(/[。；\n]/u).map(line=>line.trim()).filter(t=>/^(?:项目|本项目|该项目|目前|当前|只|仅|做过|进行过|完成了|离线|验证|测试|评估|回放|，|,|还|暂|尚)+(?:未上线|没有上线)$/u.test(t));
+        if(stage.length===1&&card.text.length<980&&card.location?.start===0&&!/已上线|已经上线|上线了|上线时间|上线日期|灰度发布|待核|待确认|假设/u.test(card.text)){
+          scoped=anchor;applicable.project=anchor;
+          localReply={route:'已核项目卡 · 本地回答',answer:stage[0]+'。因此还没有上线后的实测数据，不能把离线结果当成线上指标。',items:[card]};
+        }
+      }
+    }
+    if(!localReply&&!scoped&&!value.confirmedProject&&!Object.values(applicable).some(Boolean)&&
+      !retrieved.personalIntent&&!retrieved.personalMetric&&!retrieved.mixedScenario&&!retrieved.items.length&&
+      !disabledCommon.size&&!drills.priorConstraint(history)){
+      const answer=support.lesson(question,publicHistory)||(!modelAvailable&&support.offlineLesson(question,publicHistory));
+      if(answer)localReply={answer,items:[],route:'本地技术讲解'};
+    }
+    if(localReply)return {question,topicQuestion,previous:[],result:{...retrieved,...localReply,resolvedProject:scoped,decision:'direct',knowledgeRevision:revision},
+      applicable,scoped,returnProject,resetConversation,personalContext:!!(scoped||retrieved.personalIntent),topicChanged:!!(independent||retrieved.topicChanged)};
+  }
   // Match whole public prompts only. Saved answers and scoped requests take precedence.
   if(lookup&&!study&&!uncertainTerm&&!heard.length&&!value.confirmedProject&&!scoped&&!mixed&&
      !employerQuestion&&!Object.values(applicable).some(Boolean)&&
@@ -302,7 +349,7 @@ function routeQuestion(store, value, {lookup=true, spoken=false, modelAvailable,
     !disabledCommon.size&&!retrieved.metricConflict&&!retrieved.exactConflict&&!retrieved.needsProjectClarification&&
     !retrieved.mixedScenario&&!employerQuestion&&result.decision!=='direct'?
     require('./opening.cjs').prepareOpening({question,result,uncertainTerm,applicable,local:snapshot,history:retrieved.topicChanged?[]:history}):undefined;
-  return {question,topicQuestion,previous,result,scoped,applicable,resetConversation,uncertainTerm,personalContext,...(opening?{opening}:{}),
+  return {question,topicQuestion,previous,result,scoped,applicable,resetConversation,returnProject,uncertainTerm,personalContext,...(opening?{opening}:{}),
     ...(lookup&&modelAvailable===true&&result.decision!=='direct'?{local}:{}),
     topicChanged:!!(lookup&&(independent||retrieved.topicChanged||general&&value.conditions?.project))};
 }
@@ -396,6 +443,7 @@ function buildAnswerMessages(route, images=[]) {
     messages[0].content+=route.opening?
       '界面已经显示第一句。只续写后面的解释，直接接着说，不要复述开头或加标题。已显示内容仅用于衔接，不能作为补充事实的证据。':
       '先用一句短句直接回答，尽快用句号结束第一句。再展开解释和例子。不要输出思考过程或小标题。';
+    messages[0].content+='优先遵守本题指定的格式和范围。其余口答第一句尽量控制在四十个汉字内，直接点明对象和结论。比较题开头讲清双方区别，避免单独说“不是”“是的”。再用一个事实解释为什么这样做，结尾给一个验证方法或适用边界。本人项目只依据本轮提供的本人材料，没有资料时不替本人肯定或否认职责，不输出填空符。追问改变条件时，保留此前仍有效的条件。';
     if(route.opening){
       const last=messages.at(-1);
       last.content='已经显示的第一句（仅作衔接）'+JSON.stringify(route.opening)+'\n'+last.content;

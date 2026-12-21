@@ -72,7 +72,7 @@ async function startAnswer(value) {
   const config=settings.secrets();
   const route=routeQuestion(store,value,{lookup,spoken,practice:offlinePractice||(lookup&&!config.apiKey),modelAvailable:!!config.apiKey});
   const {question,topicQuestion,result,scoped,applicable,resetConversation,personalContext,topicChanged}=route;
-  const routing={topicQuestion,topicChanged,personalContext,project:scoped||null,resetConversation,knowledgeRevision:result.knowledgeRevision};
+  const routing={topicQuestion,topicChanged,returnProject:route.returnProject,personalContext,project:scoped||null,resetConversation,knowledgeRevision:result.knowledgeRevision};
   const current={controller,profileId,sessionId,canTime:spoken && !!submission && !(value.usePersonal!==false && value.confirmedProject)};
   activeAnswers.set(requestId,current);
   const valid=()=>activeAnswers.get(requestId)===current && store.listProfiles().some(p=>p.id===profileId && p.knowledgeRevision===result.knowledgeRevision);
@@ -176,6 +176,7 @@ async function boot() {
     openShortcut=['Control+Alt+H','Control+Shift+F9'].find(key=>globalShortcut.register(key,showWindow))??null;
     if(openShortcut&&trayAvailable())tray.setToolTip(productName+' · '+openShortcut.replace('Control','Ctrl')+' 唤起窗口');
   }
+  if(process.platform==='win32')require('./shortcut-window.cjs').installBar({owner:win,handle,restore:restoreWindow,shortcut:openShortcut});
   handle('app:info',()=>({version:app.getVersion(),platform:process.platform,trayAvailable:trayAvailable(),dataPath,protected:win.isContentProtected(),openShortcut,shortcutRegistered:capture.shortcutRegistered,offlinePractice,asrConfigured:settings.get().asrKeyConfigured}));
   handle('audio:open-volume-mixer',async ()=>{
     if(process.platform!=='win32')throw Error('音量混合器仅适用于 Windows。');
