@@ -7,7 +7,7 @@ if (process.type === 'renderer') {
     cancel: () => ipcRenderer.invoke('capture:cancel'),
     image: () => ipcRenderer.invoke('capture:region-image')
   });
-} else if (process.versions.electron) {
+} else if (process.type === 'browser') {
   void runElectronSmoke();
 } else {
 'use strict';

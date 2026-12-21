@@ -1,4 +1,5 @@
 'use strict';
+const fs = require('node:fs');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
 
@@ -39,15 +40,41 @@ function secureWindow(options, preload) {
   return win;
 }
 
-function createMainWindow({ preload, html, skipTaskbar = false }) {
+const windowOpacityLevels = [100, 90, 80, 70, 60, 50, 40];
+
+function openWindowOpacity(file) {
+  if (process.platform !== 'win32') return null;
+  let percent = 100;
+  try {
+    const saved = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (windowOpacityLevels.includes(saved)) percent = saved;
+  } catch { /* A missing or unreadable preference starts at full opacity. */ }
+  return {
+    get percent() { return percent; },
+    levels: windowOpacityLevels,
+    set(win, next) {
+      if (!windowOpacityLevels.includes(next)) throw new Error('请选择有效的窗口不透明度。');
+      if (next === percent) return;
+      try {
+        fs.writeFileSync(file + '.tmp', JSON.stringify(next));
+        fs.renameSync(file + '.tmp', file);
+      } catch { throw new Error('无法保存窗口不透明度，请检查本地数据目录。'); }
+      win.setOpacity(next / 100);
+      percent = next;
+    }
+  };
+}
+
+function createMainWindow({ preload, html, skipTaskbar = false, opacityPercent = 100 }) {
   const win = secureWindow({ width: 1360, height: 900, minWidth: 980, minHeight: 640,
-    title: '面试助手 · 本地验证', backgroundColor: '#10151f', autoHideMenuBar: true, skipTaskbar }, preload);
+    title: require('./package.json').productName, icon: path.join(path.dirname(html),'favicon.ico'), backgroundColor: '#f5f8f6', autoHideMenuBar: true, skipTaskbar }, preload);
+  if (opacityPercent !== 100 && process.platform === 'win32') win.setOpacity(opacityPercent / 100);
   win.once('ready-to-show', () => { if (!win.isDestroyed()) win.show(); });
   win.loadFile(html);
   return win;
 }
 
-function installScreenshotHandlers({ ipcMain, globalShortcut, getWindow, preload }) {
+function installScreenshotHandlers({ ipcMain, globalShortcut, getWindow, preload, enabled=true, onShortcut }) {
   const { desktopCapturer, screen } = require('electron');
   const gate = createTaskGate();
   let task = null;
@@ -93,7 +120,7 @@ function installScreenshotHandlers({ ipcMain, globalShortcut, getWindow, preload
     const image = pixelRect ? t.image.crop(pixelRect) : t.image;
     const size = image.getSize();
     if (image.isEmpty()) throw new Error('EMPTY_IMAGE');
-    const result = { requestId: id, imageIndex: 0, mime: 'image/png', ...size,
+    const result = { requestId: id, sessionId:t.sessionId, imageIndex: 0, mime: 'image/png', ...size,
       dataUrl: image.toDataURL(), displayId: String(t.display.id),
       pixelRect: pixelRect || { x: 0, y: 0, ...size }, capturedAt: t.capturedAt };
     finish(id);
@@ -127,6 +154,7 @@ function installScreenshotHandlers({ ipcMain, globalShortcut, getWindow, preload
     t.overlay.show(); t.overlay.focus();
   }
   function startCapture(options = {}) {
+    if (!enabled) return {status:'error',code:'OFFLINE'};
     if (disposed) return { status: 'error', code: 'DISPOSED' };
     if (task) return { status: 'busy', requestId: task.id };
     if (!options || !['region', 'screen'].includes(options.mode ?? 'region'))
@@ -138,7 +166,7 @@ function installScreenshotHandlers({ ipcMain, globalShortcut, getWindow, preload
     const main = getWindow();
     if (!main || main.isDestroyed()) return { status: 'error', code: 'WINDOW_UNAVAILABLE' };
     const id = randomUUID(); gate.begin(id);
-    task = { id, display, mode: options.mode ?? 'region', main, restoreMain: main.isVisible(),
+    task = { id, display, sessionId:options.sessionId, mode: options.mode ?? 'region', main, restoreMain: main.isVisible(),
       image: null, overlay: null, onMainClosed: () => cancelCapture() };
     task.timer = setTimeout(() => fail(id, 'CAPTURE_TIMEOUT', '截图等待超时，请重试。'), 60000);
     main.once('closed', task.onMainClosed);
@@ -170,7 +198,7 @@ function installScreenshotHandlers({ ipcMain, globalShortcut, getWindow, preload
   const onDisplayChange = () => cancelCapture();
   screen.on('display-removed', onDisplayChange);
   screen.on('display-metrics-changed', onDisplayChange);
-  const shortcutRegistered = globalShortcut.register(shortcut, () => startCapture({ mode: 'region' }));
+  const shortcutRegistered = enabled && globalShortcut.register(shortcut, onShortcut || (() => startCapture({ mode: 'region' })));
   function dispose() {
     if (disposed) return;
     disposed = true;
@@ -182,4 +210,4 @@ function installScreenshotHandlers({ ipcMain, globalShortcut, getWindow, preload
   }
   return { dispose, startCapture, cancelCapture, shortcutRegistered };
 }
-module.exports = { createMainWindow, installScreenshotHandlers, mapRegionToPixels, createTaskGate };
+module.exports = { createMainWindow, openWindowOpacity, installScreenshotHandlers, mapRegionToPixels, createTaskGate };

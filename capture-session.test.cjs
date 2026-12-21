@@ -7,7 +7,32 @@ const { installCapturePermissions } = require('./capture-main.cjs');
 
 (async () => {
   const source = fs.readFileSync(path.join(__dirname, 'capture-session.js'), 'utf8');
-  const { PCM16Encoder, CAPTURE_WORKLET, CaptureSession } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
+  const { PCM16Encoder, CAPTURE_WORKLET, CaptureSession, enhanceQuietSystemFrame } = await import(`data:text/javascript;base64,${Buffer.from(source).toString('base64')}`);
+  const makeFrame = (amplitude, count = 1600) => ({
+    source: 'system', format: 'pcm_s16le', sequence: 7, captureStartMs: 710, validSamples: count,
+    data: Int16Array.from({ length: count }, (_, i) => i % 2 ? amplitude : -amplitude).buffer
+  });
+  for (const amplitude of [0, 80, 1600, 23000, 32767]) {
+    const frame = makeFrame(amplitude);
+    assert.equal(enhanceQuietSystemFrame(frame), frame, 'silence, noise floor and normal/loud audio pass through');
+  }
+  const weak = makeFrame(420, 319);
+  const original = weak.data.slice(0);
+  const boosted = enhanceQuietSystemFrame(weak);
+  assert.deepEqual(weak.data, original, 'recording retains every original sample');
+  assert.deepEqual({ ...boosted, data: weak.data }, weak, 'timing, sequence and partial length preserved');
+  assert.deepEqual([...new Int16Array(boosted.data)], [...new Int16Array(original)].map(v => v * 3));
+  const nearFloor = new Int16Array(enhanceQuietSystemFrame(makeFrame(150)).data);
+  assert.ok(nearFloor[1] > 150 && nearFloor[1] < 180, 'gain fades in just above the floor');
+  const mic = { ...weak, source: 'mic' };
+  assert.equal(enhanceQuietSystemFrame(mic), mic);
+  for (const transient of [-32768, 30000, -20000, 20000]) {
+    const frame = makeFrame(420);
+    new Int16Array(frame.data)[0] = transient;
+    const output = new Int16Array(enhanceQuietSystemFrame(frame).data);
+    if (Math.abs(transient) >= 0.9 * 32768) assert.equal(output[0], transient);
+    else assert.equal(output[0], Math.sign(transient) * 29491, 'peak has headroom even with low frame RMS');
+  }
   for (const rate of [16000, 44100, 48000]) {
     const frames = [];
     const encoder = new PCM16Encoder(rate, frame => frames.push(frame));
@@ -49,7 +74,10 @@ const { installCapturePermissions } = require('./capture-main.cjs');
   processor.process([[new Float32Array(300).fill(0.5)]]);
   processor.port.onmessage({ data: 'flush' });
   assert.equal(workletMessages[0].validSamples, 100);
-  processor.port.onmessage({ data: 'stop' });
+  processor.process([[new Float32Array(60).fill(0.2)]]);
+  processor.port.onmessage({ data: 'finish' });
+  assert.equal(workletMessages.at(-2).validSamples,20);
+  assert.equal(workletMessages.at(-1),'finished');
   assert.equal(processor.process([[new Float32Array(128)]]), false);
 
   const handlers = {};
@@ -139,6 +167,13 @@ const { installCapturePermissions } = require('./capture-main.cjs');
   await assert.rejects(capture.start({ system: true, mic: true }), /synthetic unavailable/);
   assert.equal(capture.state, 'error');
   assert.ok(streams.every(stream => stream.getTracks().every(track => track.readyState === 'ended')), 'partial startup releases first source');
+  await capture.start({system:true,mic:true,keepAvailable:true});
+  assert.equal(capture.state,'capturing');
+  assert.equal(capture.sources.mic.state,'device-lost');
+  emitFrame(nodes.at(-1).port.onmessage);
+  assert.equal(frames.at(-1).source,'system');
+  assert.ok(capture.sources.system.firstFrame);
+  await capture.end();
 
   let resolvePermission;
   deviceMethods.getUserMedia = () => new Promise(resolve => { resolvePermission = resolve; });

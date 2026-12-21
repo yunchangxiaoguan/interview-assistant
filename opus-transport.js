@@ -68,7 +68,7 @@ function opusHead(description) {
 export function createOggOpusEncoder({ onFrame, onError }) {
   const serial = crypto.getRandomValues(new Uint32Array(1))[0];
   const pending = [];
-  let packets = [], head, granule = 0, sequence = 0, timestamp = 0, closed = false;
+  let packets = [], head, granule = 0, sequence = 0, timestamp = 0, closed = false, finishing = false;
   function page(flags, position, contents) { return oggPage(serial, sequence++, flags, position, contents); }
   function close() {
     if (closed) return;
@@ -85,7 +85,8 @@ export function createOggOpusEncoder({ onFrame, onError }) {
   const encoder = new AudioEncoder({
     error: fail,
     output(chunk, metadata) {
-      if (closed) return;
+      // Flushing a real WebCodecs encoder may emit an extra codec-padding packet.
+      if (closed || (finishing && !pending.length)) return;
       try {
         if (!pending.length || (chunk.duration != null && chunk.duration !== 20000)) {
           throw new Error('Opus 编码器返回了意外的音频包');
@@ -129,6 +130,7 @@ export function createOggOpusEncoder({ onFrame, onError }) {
         return true;
       } catch (error) { fail(error); return false; }
     },
+    flush() { finishing=true;return closed ? Promise.resolve() : encoder.flush(); },
     close
   };
 }

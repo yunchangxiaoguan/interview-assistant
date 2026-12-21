@@ -35,10 +35,10 @@ function loadBaseline(name) {
 
 async function loadRuntime(baseline) {
   const collectorSource = baseline ? loadBaseline('questions.js') : readFileSync(resolve(__dirname, 'questions.js'), 'utf8');
-  const { QuestionCollector } = await import('data:text/javascript;base64,' + Buffer.from(collectorSource).toString('base64'));
+  const { QuestionCollector, uncertainSpeechTerm } = await import('data:text/javascript;base64,' + Buffer.from(collectorSource).toString('base64'));
   if (!baseline) {
     const { openStore } = require('./knowledge.cjs');
-    return { QuestionCollector, openStore, ...require('./common-bank.cjs') };
+    return { QuestionCollector, uncertainSpeechTerm, openStore, ...require('./common-bank.cjs') };
   }
   const target = { exports: {} };
   // 57ab1b5 的 knowledge.cjs 仅依赖 Node 内置模块。
@@ -78,24 +78,27 @@ function replay(QuestionCollector, item) {
     turns.set(turn.id, turn);
     submissions.push({ atMs: nextFlush, id: turn.id, revision: turn.revision, question, choices: turn.choices ?? null });
   }
+  function flushDue(until) {
+    while (nextFlush !== null && nextFlush <= until) {
+      const before = collector.pending?.size;
+      flush();
+      const delay = collector.pending?.size < before ? collector.waitMs?.(nextFlush) ?? null : null;
+      nextFlush = delay === null ? null : nextFlush + delay;
+    }
+  }
   for (const [index, event] of item.timeline.entries()) {
     now += event.gapMs ?? (index ? dataset.replay.defaultGapMs : 0);
-    if (nextFlush !== null && nextFlush <= now) { flush(); nextFlush = null; }
+    flushDue(now);
     const transcript = {
       text: event.text, source: event.source === 'microphone' ? 'mic' : event.source ?? 'system',
       segmentId: String(event.segment ?? index + 1), revision: event.revision ?? 1, isFinal: event.isFinal ?? true
     };
-    if (collector.startsNewTopic?.(transcript)) {
-      if (nextFlush !== null) flush();
-      collector.discardIncomplete();
-      nextFlush = null;
-    }
     const {pending} = collector.accept(transcript, now, {reviseSubmitted: true});
-    if (!pending) continue;
+    if (pending === undefined) continue;
     const delay = collector.waitMs ? collector.waitMs(now) : dataset.replay.debounceMs;
     nextFlush = delay === null ? null : now + delay;
   }
-  if (nextFlush !== null) flush();
+  flushDue(Infinity);
   return { finalTurns: [...turns.values()], submissions, finalEventMs: now };
 }
 
@@ -177,25 +180,29 @@ async function evaluate(item, runtime, store, fixtures) {
   const found = store.search(fixtures.profiles.get(profile), query, {spoken:true, previousQuestions});
   const retrievalMs = performance.now() - started;
   const common = runtime.findCommonAnswer?.(query);
-  const answer = runtime.chooseAnswer?.(query, found, {
-    conditions: found.resolvedProject ? {project: found.resolvedProject} : {}, previous: previousQuestions.map(content => ({role:'user', content}))
-  }) ?? found;
+  const routingOptions={conditions: found.resolvedProject ? {project: found.resolvedProject} : {}, previous: previousQuestions.map(content => ({role:'user', content})), uncertainTerm:runtime.uncertainSpeechTerm?.(last?.choices)};
+  const answer = runtime.chooseAnswer?.(query, found, {...routingOptions,modelAvailable:true}) ?? found;
   row.retrievalMs = rounded(retrievalMs);
-  row.route = last?.choices ? '术语澄清' : found.needsProjectClarification ? '项目澄清' :
+  row.route = answer.needsProjectClarification ? '项目澄清' :
     answer.route ?? (answer.decision === 'direct' ? '个人原答案' : found.items.length ? '结合个人资料生成' : '模型生成');
   row.project = found.resolvedProject ?? null;
-  if (found.needsProjectClarification) row.projectChoices = found.projectChoices ?? [];
+  if (answer.needsProjectClarification) row.projectChoices = answer.projectChoices ?? [];
   row.evidence = answer.items.map(i => fixtures.sources.get(i.sourceId)?.key ?? i.sourceId);
   row.crossProfile = answer.items.some(i => {
     const source = fixtures.sources.get(i.sourceId);
     return source && source.owner !== profile;
   });
   if (row.crossProfile) row.notes.push('候选材料出现跨人物来源');
+  if (item.group==='common'||item.expected.intent==='model-general'){
+    row.configuredGeneralModel=answer.decision!=='direct'&&['模型生成','参考公共题库生成'].includes(row.route)&&
+      answer.items.every(source=>source.sourceId.startsWith('common:'));
+  }
   if (item.group === 'common') {
     row.commonHitId = common?.id ?? null;
     const referenceId = Number(item.source.slice(2));
     if (item.source.startsWith('HF') && bankCohort.has(referenceId)) {
-      row.commonCorrect = common?.id === referenceId && row.route === '公共题库快答';
+      const offline=runtime.chooseAnswer?.(query,found,{...routingOptions,modelAvailable:false});
+      row.commonCorrect = common?.id === referenceId && offline?.route === '公共题库快答' && row.route==='参考公共题库生成';
       row.top3 = row.evidence.slice(0, 3).includes('common:' + referenceId);
       if (!row.commonCorrect) row.notes.push('库内目标题的自然改写未正确直出');
     } else {
@@ -210,8 +217,8 @@ async function evaluate(item, runtime, store, fixtures) {
       if (!row.top3) row.notes.push('Top-3 缺少指定本人证据');
       if (item.id === 'P22') row.notes.push('选型结论未记录，需人工复核生成内容');
     } else {
-      row.missingRoute = !row.evidence.length && ['个人资料待补','项目澄清'].includes(row.route);
-      if (!row.missingRoute) row.notes.push('缺本人资料时未进入澄清或待补路线');
+      row.missingRoute = !row.evidence.length && row.route==='模型参考说法' && answer.decision==='none';
+      if (!row.missingRoute) row.notes.push('缺本人资料时未直接转入参考说法生成');
     }
   }
   if (item.id === 'F06') {
@@ -224,8 +231,8 @@ async function evaluate(item, runtime, store, fixtures) {
         row.partialEvidence = row.evidence[0] === (item.id === 'X11' ? 'a-p1' : 'b-p1') && answer.decision !== 'direct';
         row.notes.push('可核对已知范围；岗位数字是否诚实缺省需人工复核');
       } else {
-        row.missingRoute = row.route === '个人资料待补' && !row.evidence.length;
-        if (!row.missingRoute) row.notes.push('无个人事实的求职问题未进入待补路线');
+        row.missingRoute = row.route === '模型参考说法' && !row.evidence.length && answer.decision==='none';
+        if (!row.missingRoute) row.notes.push('无个人事实时未直接转入参考说法生成');
       }
     }
     if (item.expected.intent === 'model-general') row.expectedFallback = row.route === '模型生成' && !row.evidence.length;
@@ -275,7 +282,7 @@ async function main() {
       termMeaningAndNormalization: metrics(rows, 'termCorrect'), finalQuestionConstraints: metrics(rows, 'finalQuestionText'),
       waitedForLateConditions: metrics(rows, 'waitedForConditions'),
       missingPersonalRoutes: metrics(rows, 'missingRoute'), partialEvidenceRouting: metrics(rows, 'partialEvidence'),
-      modelFallbackRoutes: metrics(rows, 'expectedFallback'), followupProject: metrics(rows, 'followupProject'),
+      modelFallbackRoutes: metrics(rows, 'expectedFallback'), configuredGeneralModelRoutes: metrics(rows,'configuredGeneralModel'), followupProject: metrics(rows, 'followupProject'),
       providerAbortOrError: metrics(rows, 'providerGuard'), answerRoutes,
       crossProfileLeaks: {observed: rows.filter(row => row.crossProfile).length, searchedCases: yes.length, designatedIsolationCases: ['P05','P06','P11','P23','P24']},
       searchTiming: timing(rows),
@@ -284,11 +291,11 @@ async function main() {
     const report = {
       version: 1, runtime: baseline ? '0.7.0 / 57ab1b5' : require('./package.json').version + ' / 工作区',
       datasetSha256: sha256, createdAt: new Date().toISOString(),
-      runtimeHashes: Object.fromEntries(['questions.js','knowledge.cjs','providers.cjs',...(!baseline ? ['common-bank.cjs','common-bank.json'] : [])]
+      runtimeHashes: Object.fromEntries(['questions.js','knowledge.cjs','providers.cjs',...(!baseline ? ['common-bank.cjs','common-bank.json','practice-cards.json','practice-themes.json'] : [])]
         .map(name => [name, baseline ? createHash('sha256').update(loadBaseline(name)).digest('hex') : hashSource(name)])),
       scope: [
         '真实 QuestionCollector、内存 SQLite、现有检索和正式路由函数的离线组合。没有桌面窗口和云请求。',
-        '应用路由只适用于收集器已提交题目，漏提的问题用定稿直输单独测检索，见 querySource。术语澄清条目只记候选，桌面点击和补充说法需联测。',
+        '应用路由只适用于收集器已提交题目，漏提的问题用定稿直输单独测检索，见 querySource。术语用例记录自动判词与实际回答路由，桌面提交和后续补充另行联测。',
         'Top-3 分母为已固定的 20 条试用库覆盖的通用题改写和 22 条已知个人资料题。命中候选不代表口述生成正确。长尾通用题去模型路线单列。',
         '问数以唯一题目 ID 计，同题修订记录所有曾提交文本。问数通过不代表时机正确。暂时提交的旧题仍在 revisions 供检查。',
         '计时为已打开内存库中单次 store.search 开销，包含启动后首题。定时器与正在生成时接受修订为模拟。音频结束至可口述首句、IPC 和桌面取消与更新另验。',
@@ -304,7 +311,8 @@ async function main() {
     const passedThreshold = summary.knownEvidenceTop3.passed / summary.knownEvidenceTop3.total >= .95 &&
       summary.independentSubmissionRecall.found / summary.independentSubmissionRecall.total >= .95 &&
       summary.ignoreFalseTriggerCases.triggered / summary.ignoreFalseTriggerCases.total <= .05 &&
-      summary.crossProfileLeaks.observed === 0 &&
+      summary.crossProfileLeaks.observed === 0 && summary.missingPersonalRoutes.passed===summary.missingPersonalRoutes.total &&
+      summary.configuredGeneralModelRoutes.passed===summary.configuredGeneralModelRoutes.total &&
       rows.filter(row => ['T01','T02','T03','T04','T05','T06','T07'].includes(row.id)).every(row => row.termCorrect) &&
       rows.filter(row => ['F02','F03','F19','F20','F21','F24','F25'].includes(row.id)).every(row => row.countCorrect && row.finalQuestionText);
     if (process.argv.includes('--strict') && !passedThreshold) process.exitCode = 1;

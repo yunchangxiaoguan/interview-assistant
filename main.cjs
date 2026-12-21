@@ -1,25 +1,45 @@
-const { app, ipcMain, globalShortcut, desktopCapturer, safeStorage, dialog, Tray, Menu, nativeImage } = require('electron');
+const { app, ipcMain, globalShortcut, desktopCapturer, safeStorage, dialog, Tray, Menu, nativeImage, net, shell } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const os = require('node:os');
 const { pathToFileURL } = require('node:url');
 const { randomUUID } = require('node:crypto');
-const { createMainWindow, installScreenshotHandlers } = require('./desktop.cjs');
+const { createMainWindow, openWindowOpacity, installScreenshotHandlers } = require('./desktop.cjs');
 const { installCapturePermissions } = require('./capture-main.cjs');
 const { openStore, submissionInput, validateFirstSentenceMs } = require('./knowledge.cjs');
 const { openSettings } = require('./settings.cjs');
-const { streamAnswer, buildMessages, buildRecognitionMessages } = require('./providers.cjs');
-const { chooseAnswer, entries: commonQuestions } = require('./common-bank.cjs');
+const { streamAnswer, buildRecognitionMessages, hasSourceContradiction } = require('./providers.cjs');
+const {routeQuestion, buildAnswerMessages, studyCatalog} = require('./answer-routing.cjs');
+const { offlineAnswer, themes: commonThemes } = require('./common-bank.cjs');
 
 const selfTest = process.argv.includes('--self-test') || process.argv.includes('--integrated-check') || process.argv.includes('--vision-check');
-app.setName('Interview Assistant Local');
-if (selfTest) app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'interview-assistant-test-')));
-let win, store, settings, capture, tray, trayMenu, activeAnswer, asrEpoch=0;
+const offlinePractice=process.argv.includes('--offline-practice');
+const {productName}=require('./package.json');
+const {profilePath}=require('./profile-path.cjs');
+app.setName(productName);
+if (process.platform==='win32') app.setAppUserModelId('Yunchang.AI');
+if(selfTest || offlinePractice || !app.commandLine.hasSwitch('user-data-dir')){
+ const dir=selfTest ? fs.mkdtempSync(path.join(os.tmpdir(),'hm-test-')) : profilePath(app.getPath('appData'),offlinePractice);
+ fs.mkdirSync(dir,{recursive:true});
+ app.setPath('userData',dir);
+ app.setPath('sessionData',dir);
+}
+let win, store, settings, capture, tray, trayMenu, asrEpoch=0;
+const activeAnswers = new Map();
 const recognizers = new Map();
+let asrSession;
+let openShortcut=null;
 function send(channel, value) { if (win && !win.isDestroyed()) win.webContents.send(channel, value); }
 function trusted(event) { return win && !win.isDestroyed() && event.sender === win.webContents && event.senderFrame === win.webContents.mainFrame; }
-function stopAnswer() { if(activeAnswer){send('answer:event',{requestId:activeAnswer.requestId,profileId:activeAnswer.profileId,status:'cancelled'});activeAnswer.controller.abort();}activeAnswer = null; }
-function stopASR() { ++asrEpoch; for (const asr of recognizers.values()) asr.stop(); recognizers.clear(); }
+function stopAnswer(requestId) {
+  if(requestId===undefined){for(const id of activeAnswers.keys())stopAnswer(id);return;}
+  const current=activeAnswers.get(requestId);
+  if(!current)return;
+  activeAnswers.delete(requestId);
+  current.controller.abort();
+  send('answer:event',{requestId,profileId:current.profileId,sessionId:current.sessionId,status:'cancelled'});
+}
+function stopASR() { ++asrEpoch; asrSession?.dialect?.abort(); asrSession=null; for (const asr of recognizers.values()) asr.stop(); recognizers.clear(); }
 function handle(channel, fn) {
   ipcMain.handle(channel, async (event, value) => {
     if (!trusted(event)) throw new Error('拒绝来自其他窗口的请求');
@@ -27,33 +47,17 @@ function handle(channel, fn) {
     catch (error) { return { ok:false, error:error.message || '操作失败' }; }
   });
 }
-function routeQuestion(value, { lookup, spoken }) {
-  if (!value || typeof value.question !== 'string') throw new Error('请输入有效的问题');
-  const question = value.question.trim(), profileId=value.profileId;
-  if (!question || question.length > 8000) throw new Error('请输入有效的问题（最多8000字）');
-  let previous = value.previous || [];
-  if (!Array.isArray(previous) || previous.length > 6 || previous.some(p=>!p || !['user','assistant'].includes(p.role) || typeof p.content!=='string')) throw new Error('上文格式无效');
-  const revision=store.listProfiles().find(p=>p.id===profileId)?.knowledgeRevision;
-  const validContext=value.context?.profileId===profileId && value.context?.knowledgeRevision===revision;
-  if(!validContext)previous=[];
-  const retrieved=store.search(profileId,question,{conditions:value.conditions||{},spoken,
-    confirmedProject:lookup?value.confirmedProject:undefined,
-    previousQuestions:lookup?previous.filter(p=>p.role==='user'&&p.content.length<=8000).slice(-3).map(p=>p.content):[]});
-  const scoped=lookup&&retrieved.resolvedProject;
-  const switchProject=!!scoped&&previous.length>0&&value.context?.project!==scoped;
-  if(switchProject)previous=[];
-  const applicable=scoped?{...value.conditions,project:scoped}:value.conditions;
-  const result=lookup?chooseAnswer(question,retrieved,{conditions:applicable,previous}):retrieved;
-  return {question,previous,result,scoped,applicable,switchProject,validContext};
-}
 function trialAnswer(value) {
-  const {result,scoped,applicable,switchProject,validContext}=routeQuestion(value,{lookup:true,spoken:false});
-  return {...result,project:scoped||null,conditions:applicable||{},resetConversation:!validContext||switchProject};
+  const configured=settings.get().keyConfigured;
+  const {result,scoped,applicable,topicQuestion,resetConversation,personalContext,topicChanged}=routeQuestion(store,value,{trial:true,practice:offlinePractice||!configured,lookup:true,spoken:false,modelAvailable:configured});
+  return {...result,project:scoped||null,conditions:applicable,topicQuestion,resetConversation,personalContext,topicChanged};
 }
 async function startAnswer(value) {
   if(!value) throw new Error('请输入有效的问题');
   const profileId=value.profileId;
   const sessionId = value.sessionId;
+  const requestId=value.requestId ?? randomUUID();
+  if(typeof requestId!=='string' || !/^[a-f0-9-]{36}$/i.test(requestId) || activeAnswers.has(requestId)) throw new Error('回答请求标识无效');
   if (sessionId !== undefined && (typeof sessionId !== 'string' || !sessionId.trim() || sessionId.length > 100 || sessionId.includes('\0'))) throw new Error('面试场次无效');
   const images=value.images || [];
   const mode=value.mode || 'answer';
@@ -61,43 +65,74 @@ async function startAnswer(value) {
   if (!Array.isArray(images) || images.length > 4 || images.some(x=>typeof x !== 'string' || !/^data:image\/(png|jpeg);base64,[A-Za-z0-9+/=]+$/.test(x) || x.length>12*1024*1024)) throw new Error('最多4张PNG/JPEG图片，每张不超过约9MB');
   if(mode==='recognize'&&!images.length)throw new Error('请先添加截图');
   const submission=submissionInput(value.submission);
-  if(submission && (submission.kind==='image')!==!!images.length)throw new Error('提交方式与图片不一致');
+  if((images.length&&value.spoken===true)||(submission && (submission.kind==='image')!==!!images.length))throw new Error('提交方式与图片不一致');
   const spoken=(submission?['voice-auto','transcript-click'].includes(submission.kind):value.spoken===true) && !images.length && mode==='answer';
   const lookup=mode==='answer'&&!images.length;
-  const {question,previous,result,scoped,applicable,switchProject}=routeQuestion(value,{lookup,spoken});
-  stopAnswer();
-  const requestId=randomUUID(), controller=new AbortController(), started=performance.now();
-  const current = activeAnswer={requestId,controller,profileId,canTime:spoken && !!submission && !value.confirmedProject};
-  const valid=()=>activeAnswer===current && !controller.signal.aborted && store.listProfiles().some(p=>p.id===profileId && p.knowledgeRevision===result.knowledgeRevision);
-  const emit=data=>{if(valid())send('answer:event',{requestId,profileId,mode,knowledgeRevision:result.knowledgeRevision,...data});};
+  const controller=new AbortController(), started=performance.now(), askedAt=Date.now();
+  const config=settings.secrets();
+  const route=routeQuestion(store,value,{lookup,spoken,practice:offlinePractice||(lookup&&!config.apiKey),modelAvailable:!!config.apiKey});
+  const {question,topicQuestion,result,scoped,applicable,resetConversation,personalContext,topicChanged}=route;
+  const routing={topicQuestion,topicChanged,returnProject:route.returnProject,personalContext,project:scoped||null,resetConversation,knowledgeRevision:result.knowledgeRevision};
+  const current={controller,profileId,sessionId,canTime:spoken && !!submission && !(value.usePersonal!==false && value.confirmedProject)};
+  activeAnswers.set(requestId,current);
+  const valid=()=>activeAnswers.get(requestId)===current && store.listProfiles().some(p=>p.id===profileId && p.knowledgeRevision===result.knowledgeRevision);
+  const emit=data=>{if(valid())send('answer:event',{requestId,profileId,sessionId,mode,knowledgeRevision:result.knowledgeRevision,...data});};
   setImmediate(async()=>{
-    let answer='',firstTokenMs=null;
+    let answer='',firstTokenMs=null,completedResult=result,offlineReason;
     try {
-      if(lookup && result.needsProjectClarification){
-        emit({status:'clarify',knowledgeRevision:result.knowledgeRevision,choices:result.projectChoices||[]});
-        return; // No provider call, and no unanswered question written to history.
-      }
-      emit({status:'start',citations:mode==='recognize'?[]:result.items,decision:images.length?'image':result.decision,
-        route:lookup?result.route:null,project:scoped||null,resetConversation:switchProject});
+      if(!valid())return;
+      emit({status:'start',series:result.series,citations:mode==='recognize'?[]:result.items,decision:images.length?'image':result.decision,
+        route:lookup?result.route:null,...routing});
       if (lookup && result.decision==='direct') {
         answer=result.answer; firstTokenMs=performance.now()-started; emit({status:'append',text:answer,firstTokenMs});
       } else {
-        const config=settings.secrets();
         if (images.length && (!config.visionBaseURL || !config.visionModel || !config.visionKey)) throw new Error('截图已保留在本地内存；请在服务设置中填写支持图像的模型，才会上传识题');
-        answer=await streamAnswer({baseURL:images.length?config.visionBaseURL:config.baseURL,model:images.length?config.visionModel:config.model,
-          apiKey:images.length?config.visionKey:config.apiKey,signal:controller.signal,
-          messages:mode==='recognize'?buildRecognitionMessages(images):buildMessages({question,items:result.items,previous,conditions:applicable,images}),
-          onText:text=>{firstTokenMs??=performance.now()-started;emit({status:'append',text,firstTokenMs});}});
+        const append=text=>{firstTokenMs??=performance.now()-started;emit({status:'append',text,firstTokenMs})};
+        const opening=lookup&&route.opening;
+        const continuation=opening?require('./opening.cjs').joinOpening(opening,append):null;
+        if(opening)append(opening);
+        try {
+          const raw=await streamAnswer({baseURL:images.length?config.visionBaseURL:config.baseURL,model:images.length?config.visionModel:config.model,
+            apiKey:images.length?config.visionKey:config.apiKey,signal:controller.signal,
+            claimContext:mode==='answer'?result:undefined,
+            ...(process.platform==='win32' && {fetchFn:(url,options)=>net.fetch(url,{...options,credentials:'omit'})}),
+            messages:mode==='recognize'?buildRecognitionMessages(images):buildAnswerMessages(route,images),
+            onText:continuation?continuation.push:append});
+          // A withheld sentence must still go through the original integrity
+          // check on the entire raw response before committing any text.
+          answer=!continuation||hasSourceContradiction(raw,result.items,result)?raw:continuation.finish();
+        } catch(error) {
+          if (!valid() || controller.signal.aborted) return;
+          // Neither partial output nor a second search can furnish new evidence after a disconnect.
+          if (!lookup || error.code!=='MODEL_INTERRUPTED') throw error;
+          offlineReason=error.message;
+          completedResult=opening?{...result,answer:opening,route:'本地首句（云端未完成）'}:
+            {...(route.local?.()||offlineAnswer(topicQuestion,result)),route:'离线参考说法（云端未完成）'};
+          completedResult=require('./spoken-response.cjs').finalAnswer(completedResult,question);
+          answer=completedResult.answer;
+          firstTokenMs??=performance.now()-started;
+          emit({status:'replace',text:answer,route:completedResult.route,citations:completedResult.items});
+        }
+        if(!offlineReason && mode==='answer' && hasSourceContradiction(answer,result.items,result)){
+          const fallback=lookup && result.items.length && offlineAnswer(topicQuestion,result);
+          if(!fallback?.items?.length){
+            emit({status:'citation-conflict'});
+            return;
+          }
+          completedResult=require('./spoken-response.cjs').finalAnswer({...fallback,route:'本地资料参考'},question);
+          answer=completedResult.answer;
+          emit({status:'replace',text:answer,route:completedResult.route,citations:completedResult.items});
+        }
       }
       if (!valid()) return;
       if(mode==='answer')store.saveHistory({profileId,sessionId,question,answer,requestId,submission,firstSentenceMs:current.firstSentenceMs,
-        awaitedProjectChoice:spoken && !!value.confirmedProject,source:images.length?'image':submission?.audioSource||(spoken?'system':'manual'),
-        answerRoute:lookup?result.route:undefined,conditions:applicable,knowledgeRevision:result.knowledgeRevision,citations:result.items.map(item=>({...item,text:item.text.slice(0,10000)}))});
-      emit({status:'done',elapsedMs:performance.now()-started,firstTokenMs});
+        awaitedProjectChoice:spoken && value.usePersonal!==false && !!value.confirmedProject,source:images.length?'image':submission?.audioSource||(spoken?'system':'manual'),
+        answerRoute:lookup?completedResult.route:undefined,conditions:applicable,knowledgeRevision:result.knowledgeRevision,citations:completedResult.items.map(item=>({...item,text:item.text.slice(0,10000)}))},askedAt);
+      emit({status:'done',elapsedMs:performance.now()-started,firstTokenMs,offlineReason});
     } catch (e) { emit({status:'error',message:controller.signal.aborted?'已取消':e.message}); }
-    finally { if(activeAnswer===current)activeAnswer=null; }
+    finally { if(activeAnswers.get(requestId)===current)activeAnswers.delete(requestId); }
   });
-  return {requestId};
+  return {requestId,routing};
 }
 
 function trayAvailable(){return !!tray&&!tray.isDestroyed();}
@@ -105,18 +140,20 @@ function restoreWindow(){
   if(!win||win.isDestroyed())return;
   if (process.platform === 'win32') win.setSkipTaskbar(trayAvailable());
   if(win.isMinimized())win.restore();
-  win.show();win.focus();
+  win.show();
+  if(process.platform==='win32')win.moveTop();
+  win.focus();
 }
 function installTray(){
   try{
-    const icon=nativeImage.createFromPath(path.join(__dirname,'tray.png'));
+    const icon=nativeImage.createFromPath(path.join(__dirname,'app-icon_64.png'));
     if(icon.isEmpty())return;
     tray=new Tray(process.platform === 'darwin' ? icon.resize({width:18,height:18}) : icon);
-    tray.setToolTip('面试助手 · 点击打开');
+    tray.setToolTip(productName);
     trayMenu=Menu.buildFromTemplate([
-      {id:'restore',label:'打开面试助手',click:restoreWindow},
+      {id:'restore',label:'打开 '+productName,click:restoreWindow},
       {type:'separator'},
-      {id:'exit',label:'退出面试助手',click:()=>app.quit()}
+      {id:'exit',label:'退出 '+productName,click:()=>app.quit()}
     ]);
     tray.setContextMenu(trayMenu);tray.on('click',restoreWindow);
   }catch{tray?.destroy();tray=null;trayMenu=null;}
@@ -124,14 +161,32 @@ function installTray(){
 async function boot() {
   const dataPath=app.getPath('userData');fs.mkdirSync(dataPath,{recursive:true});
   store=openStore(path.join(dataPath,'knowledge.sqlite'));
+  if(process.platform==='win32')store.reviews.recoverInterrupted();
   if(!store.listProfiles().length)store.saveProfile({name:'我的资料'});
-  settings=openSettings(path.join(dataPath,'services.json'),safeStorage);
+  settings=openSettings(offlinePractice?null:path.join(dataPath,'services.json'),safeStorage,{offlinePractice});
   const html=path.join(__dirname,'index.html'), preload=path.join(__dirname,'preload.cjs');
   installTray();
-  win=createMainWindow({preload,html,skipTaskbar:trayAvailable()});
+  const windowOpacity=openWindowOpacity(path.join(dataPath,'window-opacity.json'));
+  win=createMainWindow({preload,html,skipTaskbar:trayAvailable(),opacityPercent:windowOpacity?.percent});
   installCapturePermissions(win.webContents.session,desktopCapturer,pathToFileURL(html).href);
-  capture=installScreenshotHandlers({ipcMain,globalShortcut,getWindow:()=>win,preload});
-  handle('app:info',()=>({version:app.getVersion(),platform:process.platform,trayAvailable:trayAvailable(),dataPath,protected:win.isContentProtected(),shortcutRegistered:capture.shortcutRegistered,asrConfigured:settings.get().asrKeyConfigured}));
+  capture=installScreenshotHandlers({ipcMain,globalShortcut,getWindow:()=>win,preload,
+    enabled:!offlinePractice,onShortcut:()=>send('capture:shortcut')});
+  if(process.platform==='win32'){
+    const showWindow=()=>{capture.cancelCapture();restoreWindow();};
+    openShortcut=['Control+Alt+H','Control+Shift+F9'].find(key=>globalShortcut.register(key,showWindow))??null;
+    if(openShortcut&&trayAvailable())tray.setToolTip(productName+' · '+openShortcut.replace('Control','Ctrl')+' 唤起窗口');
+  }
+  if(process.platform==='win32')require('./shortcut-window.cjs').installBar({owner:win,handle,restore:restoreWindow,shortcut:openShortcut});
+  handle('app:info',()=>({version:app.getVersion(),platform:process.platform,trayAvailable:trayAvailable(),dataPath,protected:win.isContentProtected(),openShortcut,shortcutRegistered:capture.shortcutRegistered,offlinePractice,asrConfigured:settings.get().asrKeyConfigured}));
+  handle('audio:open-volume-mixer',async ()=>{
+    if(process.platform!=='win32')throw Error('音量混合器仅适用于 Windows。');
+    const error=await shell.openPath(path.join(process.env.SystemRoot,'System32','SndVol.exe'));
+    if(error)throw Error('请在 Windows 声音设置中打开音量混合器，调高会议软件的音量。');
+  });
+  if(windowOpacity){
+    handle('window:get-opacity',()=>({percent:windowOpacity.percent,levels:windowOpacity.levels}));
+    handle('window:set-opacity',percent=>windowOpacity.set(win,percent));
+  }
   handle('window:to-tray',()=>{
     if(!trayAvailable()){
       if (process.platform === 'win32') win.setSkipTaskbar(false);
@@ -158,33 +213,128 @@ async function boot() {
   });
   handle('qa:preview',v=>store.previewQAImport(v));
   handle('qa:import',v=>{stopAnswer();return store.commitQAImport(v);});
-  handle('knowledge:search',v=>store.search(v.profileId,v.question,{conditions:v.conditions||{}}));
-  handle('common:list',()=>commonQuestions);
+  handle('knowledge:search',v=>v.usePersonal===false?trialAnswer(v):store.search(v.profileId,v.question,{conditions:v.conditions||{}}));
+  handle('common:list',()=>studyCatalog);
+  handle('common:themes',()=>commonThemes);
+  handle('common:paths',()=>require('./practice-paths.json'));
+  handle('common:disabled',profileId=>store.listDisabledCommon(profileId));
+  for (const [channel,method] of [['common:enable','setCommonEnabled'],['knowledge:enable','setKnowledgeEnabled']]) {
+    handle(channel, value=>{
+      const change=store[method](value);
+      if(change.changed) for(const [id,request] of activeAnswers){
+        if(request.profileId===value.profileId)stopAnswer(id);
+      }
+      return change;
+    });
+  }
+  handle('review:begin',v=>{
+    if (process.platform !== 'win32' || v?.consent !== true) throw Error('请先确认本场知情录制');
+    store.reviews.begin(v); return true;
+  });
+  ipcMain.on('review:event',(event,v)=>{
+    if (!trusted(event)) return;
+    try { store.reviews.accept(v); }
+    catch (e) {
+      try { store.reviews.interrupt(); } catch {}
+      send('review:error',{sessionId:v?.sessionId,message:'本场录制写入失败：'+e.message});
+    }
+  });
+  handle('review:finish',v=>{
+    const saved = store.reviews.finish(v.sessionId,v.ms);
+    return saved && {tracks:saved.tracks,filesReady:saved.files.length>0,fileError:!!saved.fileError};
+  });
+  handle('review:list',owner=>store.reviews.list(owner));
+  handle('review:detail',({profileId,sessionId})=>store.reviews.detail(profileId,sessionId));
+  handle('review:clip',({profileId,sessionId,source,ms})=>store.reviews.clip(profileId,sessionId,source,ms));
+  handle('review:open-originals',async({profileId,sessionId})=>{
+    let files;
+    try { files = store.reviews.originalFiles(profileId,sessionId); }
+    catch (error) {
+      if (!error.code) throw error;
+      throw Error('无法读取或恢复原始 WAV，请检查磁盘空间和录音目录权限后重试。');
+    }
+    if (!files.length) throw Error('本场未收到可保存的音频。');
+    if (await shell.openPath(path.dirname(files[0]))) throw Error('无法打开本场录音文件夹。');
+    return files.map(file=>path.basename(file));
+  });
+  handle('review:delete',v=>{store.reviews.remove(v.profileId,v.sessionId);return true;});
+  handle('review:export-audio',async({profileId,sessionId})=>{
+    const recording=store.reviews.list(profileId).find(r=>r.id===sessionId);
+    if(!recording)throw Error('未找到当前人物的录制场次');
+    const date=new Date(recording.started);
+    const stamp=new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,19).replace('T','_').replaceAll(':','-');
+    const chosen=await dialog.showSaveDialog(win,{title:'导出本场录音',defaultPath:path.join(app.getPath('downloads'),'云长 AI-录音-'+stamp+'.wav'),filters:[{name:'WAV 音频',extensions:['wav']}]});
+    if(chosen.canceled)return null;
+    if(path.extname(chosen.filePath).toLowerCase()!=='.wav')throw Error('请使用 .wav 文件扩展名保存录音。');
+    await store.reviews.exportAudio(profileId,sessionId,chosen.filePath);
+    shell.showItemInFolder(chosen.filePath);
+    return {file:chosen.filePath};
+  });
+  handle('review:export',async({profileId,sessionId})=>{
+    if (!store.reviews.list(profileId).some(s=>s.id===sessionId)) throw Error('未找到当前人物的录制场次');
+    const chosen=await dialog.showSaveDialog(win,{title:'导出本场复盘包',defaultPath:'面试复盘-'+sessionId.slice(0,8)+'.zip',filters:[{name:'复盘包',extensions:['zip']}]});
+    if(chosen.canceled)return null;
+    await store.reviews.export(profileId,sessionId,chosen.filePath,store.listHistory(profileId));
+    return {file:chosen.filePath};
+  });
+  handle('review:export-qa',async({profileId,sessionId})=>{
+    if(typeof sessionId!=='string')throw Error('未找到当前人物的问答场次');
+    const rows=store.listHistory(profileId).filter(row=>(row.sessionId||'')===sessionId).reverse();
+    if(!rows.length)throw Error('当前范围没有可导出的问答');
+    const chosen=await dialog.showSaveDialog(win,{title:'导出问答 TXT',defaultPath:'面试问答.txt',filters:[{name:'UTF-8 文本',extensions:['txt']}]});
+    if(chosen.canceled)return null;
+    await require('./review.cjs').writeQuestionExport(chosen.filePath,rows);
+    return {file:chosen.filePath};
+  });
+  win.webContents.on('render-process-gone',()=>{stopAnswer();store?.reviews.interrupt();});
   handle('history:list',v=>store.listHistory(v));
   handle('history:delete',v=>store.deleteHistory(v.profileId,v.id));
   handle('settings:get',()=>settings.get());
+  let checkingServices=false;
+  handle('settings:check',async()=>{
+    if(offlinePractice)throw Error('离线练习不连接服务。');
+    if(checkingServices)throw new Error('服务检测正在进行中');
+    checkingServices=true;
+    try{
+      const {checkServices,asrAgent}=require('./service-check.cjs');
+      return await checkServices(settings.secrets(),process.platform==='win32'?{
+        fetchFn:(url,options)=>net.fetch(url,{...options,credentials:'omit'}),
+        agentFor:async url=>asrAgent(await win.webContents.session.resolveProxy(url))
+      }:{});
+    }finally{checkingServices=false}
+  });
   handle('settings:save',v=>{stopAnswer();stopASR();return settings.save(v);});
   handle('answer:start',startAnswer);
   handle('answer:trial',trialAnswer);
   handle('answer:first-sentence',({profileId,requestId,firstSentenceMs})=>{
     validateFirstSentenceMs(firstSentenceMs);
-    if(activeAnswer?.requestId===requestId){
-      if(activeAnswer.profileId!==profileId || !activeAnswer.canTime)return false;
-      activeAnswer.firstSentenceMs ??= firstSentenceMs;
+    const current=activeAnswers.get(requestId);
+    if(current){
+      if(current.profileId!==profileId || !current.canTime)return false;
+      current.firstSentenceMs ??= firstSentenceMs;
       return true;
     }
     return store.recordFirstSentence(profileId,requestId,firstSentenceMs);
   });
-  handle('answer:cancel',()=>{stopAnswer();return true;});
+  handle('answer:cancel',value=>{stopAnswer(value?.requestId);return true;});
   handle('asr:start',async v=>{
+    if(offlinePractice)throw Error('离线练习不提供实时转写。');
     stopASR();
     if(!v || typeof v.sessionId!=='string' || !Number.isInteger(v.generation) || !Array.isArray(v.sources) || !v.sources.length || v.sources.some(s=>!['system','mic'].includes(s)))throw new Error('采集会话无效');
     const {createASR,resolveASRURL}=require('./asr.cjs');
-    const asrConfig=settings.secrets(),apiKey=asrConfig.asrKey;if(!apiKey)throw new Error('未找到百炼语音识别密钥');
+    const asrConfig=settings.secrets(),apiKey=asrConfig.asrKey;if(!apiKey)throw new Error('请在「服务设置 → 语音识别」中配置百炼密钥');
     const epoch=asrEpoch;
+    asrSession={sessionId:v.sessionId,generation:v.generation};
     try {
+      const endpoint=resolveASRURL(asrConfig.asrBaseURL);
+      let agent;
+      if(process.platform==='win32'){
+        const route=(await win.webContents.session.resolveProxy(endpoint)).split(';')[0].trim();
+        if(epoch!==asrEpoch || !asrSession)return {ready:false};
+        agent=require('./service-check.cjs').asrAgent(route);
+      }
       await Promise.all([...new Set(v.sources)].map(async source=>{
-        const asr=createASR({apiKey,url:resolveASRURL(asrConfig.asrBaseURL),model:'paraformer-realtime-v2',format:v.format||'pcm',
+        const asr=createASR({apiKey,url:endpoint,model:asrConfig.asrModel,format:v.format||'pcm',agent,
           onTranscript:t=>{if(epoch===asrEpoch)send('asr:transcript',t);},onStatus:s=>{if(epoch===asrEpoch)send('asr:status',{source,...s});}});
         recognizers.set(source,asr);
         await asr.start({sessionId:v.sessionId,generation:v.generation,source});
@@ -192,10 +342,36 @@ async function boot() {
       return {ready:epoch===asrEpoch};
     } catch(e){if(epoch===asrEpoch)stopASR();throw e;}
   });
+  handle('asr:dialect-sentence',async v=>{
+    const current=asrSession;
+    if(process.platform!=='win32'||!current||!recognizers.has('system')||current.sessionId!==v?.sessionId||current.generation!==v.generation)
+      throw new Error('本段系统声音转写未开启');
+    if(current.dialect)throw new Error('已有一句正在口音重听');
+    const config=settings.secrets();
+    current.dialect=new AbortController();
+    try {
+      return await require('./asr.cjs').recognizeDialectSentence({apiKey:config.asrKey,url:config.asrBaseURL,
+        pcm:v.pcm,signal:current.dialect.signal,fetchFn:(url,options)=>net.fetch(url,options)});
+    } finally {current.dialect=null;}
+  });
   handle('asr:stop',()=>{stopASR();return true;});
+  handle('asr:finish',async({sessionId,generation})=>{
+    if(!asrSession || asrSession.sessionId!==sessionId || asrSession.generation!==generation){
+      send('asr:drained',{sessionId,generation,ok:false});
+      return false;
+    }
+    asrSession.dialect?.abort();
+    asrSession=null;
+    const closing=[...recognizers.values()];recognizers.clear();
+    const results=await Promise.all(closing.map(asr=>asr.stop({saveFinals:true})));
+    // Deliver the fence on the same renderer event stream as the final utterances.
+    // An invoke reply alone can overtake webContents.send on Windows.
+    send('asr:drained',{sessionId,generation,ok:results.every(result=>result===true)});
+    return true;
+  });
   ipcMain.on('asr:frame',(event,frame)=>{if(!trusted(event) || !frame || !['system','mic'].includes(frame.source))return;try{recognizers.get(frame.source)?.sendFrame(frame);}catch{send('asr:status',{source:frame.source,state:'error',message:'音频发送失败，请暂停后重试'});}});
   handle('backup:export',async()=>{
-    const chosen=await dialog.showSaveDialog(win,{title:'备份本地资料（不含密钥）',defaultPath:'面试助手资料备份.json',filters:[{name:'资料备份',extensions:['json']}]});
+    const chosen=await dialog.showSaveDialog(win,{title:'备份本地资料（不含密钥）',defaultPath:'云长 AI-资料备份.json',filters:[{name:'资料备份',extensions:['json']}]});
     if(chosen.canceled)return null;
     const {exportProfiles}=require('./backup.cjs');fs.writeFileSync(chosen.filePath,JSON.stringify(exportProfiles(store),null,2));return {saved:true};
   });
@@ -206,10 +382,13 @@ async function boot() {
     const {importProfiles}=require('./backup.cjs');stopAnswer();return importProfiles(store,JSON.parse(fs.readFileSync(file,'utf8')));
   });
   win.on('closed',()=>{stopAnswer();stopASR();});
-  if(selfTest){const check=process.argv.includes('--submission-check')?require('./portable-check.cjs').runSubmissionCheck:require(process.argv.includes('--vision-check')?'./vision-ui-check.cjs':process.argv.includes('--integrated-check')?'./integrated-live-check.cjs':app.isPackaged?'./portable-check.cjs':'./smoke.cjs').run;check({app,win,store,dataPath,tray,trayMenu,settings}).catch(error=>{const errorDir=app.isPackaged?dataPath:path.join(__dirname,'artifacts');fs.mkdirSync(errorDir,{recursive:true});fs.writeFileSync(path.join(errorDir,'smoke-error.txt'),error.stack);app.exit(1);});}
+  if(selfTest){const check=process.argv.includes('--continuity-check')&&(!app.isPackaged||process.platform==='win32')?require('./answer-continuity-check.cjs').run:process.argv.includes('--submission-check')?require('./portable-check.cjs').runSubmissionCheck:require(process.argv.includes('--vision-check')?'./vision-ui-check.cjs':process.argv.includes('--integrated-check')?'./integrated-live-check.cjs':app.isPackaged?'./portable-check.cjs':'./smoke.cjs').run;check({app,win,store,dataPath,tray,trayMenu,settings}).catch(error=>{const errorDir=app.isPackaged?dataPath:path.join(__dirname,'artifacts');fs.mkdirSync(errorDir,{recursive:true});fs.writeFileSync(path.join(errorDir,'smoke-error.txt'),error.stack);app.exit(1);});}
 }
 if(!selfTest&&!app.requestSingleInstanceLock())app.quit();
 else app.whenReady().then(boot).catch(error=>{dialog.showErrorBox('启动失败',error.message);app.exit(1);});
 app.on('second-instance',restoreWindow);
 app.on('window-all-closed',()=>app.quit());
-app.on('before-quit',()=>{tray?.destroy();tray=null;stopAnswer();stopASR();capture?.dispose();store?.close();store=null;});
+app.on('before-quit',()=>{
+  if(openShortcut){globalShortcut.unregister(openShortcut);openShortcut=null;}
+  tray?.destroy();tray=null;stopAnswer();stopASR();capture?.dispose();store?.close();store=null;
+});

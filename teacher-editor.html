@@ -1,0 +1,593 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; form-action 'none'; base-uri 'none'">
+  <title>HM 教师内置素材编辑器</title>
+  <style>
+    :root { color-scheme: light; font: 16px/1.6 'Microsoft YaHei UI', 'PingFang SC', sans-serif; color: #172d33; background: #f0f5f4; }
+    * { box-sizing: border-box; }
+    body { margin: 0; }
+    [hidden] { display: none !important; }
+    .page { width: min(1120px, 100% - 2rem); margin: 0 auto; }
+    header { background: #15363b; color: #f6fbfa; padding: 2rem 0 1.7rem; }
+    h1, h2, h3, p { margin: 0; }
+    h1 { font-size: clamp(1.5rem, 4vw, 2.3rem); line-height: 1.25; }
+    h2 { font-size: 1.24rem; }
+    h3 { font-size: 1.05rem; }
+    p + p { margin-top: .5rem; }
+    header p { margin-top: .55rem; color: #cde0df; max-width: 56rem; }
+    main { padding: 1.25rem 0 2rem; display: grid; gap: 1rem; }
+    .panel { padding: 1.15rem; background: #fff; border: 1px solid #cbd9d8; border-radius: 12px; min-width: 0; }
+    .layout { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; align-items: start; }
+    .tools, .actions, .item-row { display: flex; align-items: center; flex-wrap: wrap; gap: .55rem; }
+    .tools { justify-content: space-between; }
+    .hint, .meta, .empty { color: #496267; font-size: .9rem; }
+    .hint { margin-top: .3rem; }
+    .feedback { margin-top: .45rem; color: #155a54; font-size: .92rem; white-space: pre-line; overflow-wrap: anywhere; }
+    .feedback:empty { display: none; }
+    .error { color: #a12929; }
+    form { margin-top: .75rem; }
+    .fields { display: grid; grid-template-columns: 8.25rem 1fr; align-items: end; gap: .7rem; }
+    .field { display: grid; gap: .25rem; margin-bottom: .65rem; }
+    label { font-weight: 600; }
+    label.hint, .review-check label { font-weight: 400; }
+    textarea, select, button { font: inherit; }
+    textarea, select { width: 100%; min-width: 0; padding: .4rem .55rem; border: 1px solid #9db2b3; border-radius: 6px; color: #172d33; background: #fff; }
+    textarea { resize: vertical; }
+    input:focus-visible, textarea:focus-visible, select:focus-visible, button:focus-visible, summary:focus-visible { outline: 2px solid #236dcb; outline-offset: 2px; }
+    input[type=checkbox] { accent-color: #00645c; flex: 0 0 auto; }
+    button { border: 1px solid #9db2b3; border-radius: 6px; padding: .36rem .7rem; background: #fff; color: #17383b; cursor: pointer; font-weight: 600; }
+    button:hover:not(:disabled) { background: #e9f4f3; }
+    button.primary { color: #fff; background: #00645c; border-color: #00645c; }
+    button.primary:hover:not(:disabled) { background: #00524b; }
+    button:disabled { opacity: .51; cursor: default; }
+    button.danger { color: #992e2e; }
+    .check { display: flex; align-items: baseline; gap: .45rem; }
+    .paste-review, .review-check { margin-top: .8rem; padding: .75rem; border: 1px solid #d1e1df; border-radius: 8px; background: #f4f9f8; }
+    .review-check { display: grid; gap: .35rem; }
+    .review-check .actions { margin-top: .35rem; }
+    .entry-list { display: grid; gap: .55rem; list-style: none; padding: 0; margin: .7rem 0 0; }
+    .entry-list li { border: 1px solid #d3e0de; border-radius: 8px; padding: .55rem .7rem; overflow-wrap: anywhere; }
+    .item-row { justify-content: space-between; align-items: flex-start; }
+    details { flex: 1 1 15rem; min-width: 0; }
+    summary { cursor: pointer; font-weight: 600; }
+    .meta { margin: .2rem 0; }
+    .entry-text { white-space: pre-wrap; margin-top: .45rem; }
+    .alias-row { display: grid; grid-template-columns: 1fr auto; gap: .5rem; margin: .25rem 0; }
+    .paste-review .entry-list { max-height: 26rem; overflow: auto; }
+    @media (max-width: 780px) { .layout { grid-template-columns: 1fr; } }
+    @media (max-width: 400px) { .fields { grid-template-columns: 1fr; gap: 0; } }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="page">
+      <h1>HM 教师内置素材编辑器</h1>
+      <p>在本机录入可供所有同学使用的问答和知识卡。核对后下载增量 JSON，交总控查重与审核，在下一个版本内置。</p>
+      <p>此页面离线运行，无需打开 HM。只读取你选中的教师增量文件，不读取学生资料。关闭页面前可手动下载明文草稿。</p>
+    </div>
+  </header>
+  <main class="page">
+    <section class="panel" aria-labelledby="draft-heading">
+      <div class="tools">
+        <h2 id="draft-heading">本批素材</h2>
+        <div class="actions">
+          <input type="file" id="draft-file" accept=".json,application/json" hidden>
+          <button type="button" id="load-draft">打开教师增量 JSON</button>
+          <button type="button" id="save-draft" disabled>下载草稿 JSON</button>
+        </div>
+      </div>
+      <p class="hint">打开文件会替换本批素材。每批最多 500 条。草稿可继续编辑，核对完成后再提交给总控。</p>
+      <p class="feedback" id="draft-feedback" role="status"></p>
+    </section>
+    <div class="layout">
+      <section class="panel" aria-labelledby="entry-heading">
+        <h2 id="entry-heading">逐条录入</h2>
+        <form id="entry-form" autocomplete="off" novalidate>
+          <div class="fields">
+            <div class="field"><label for="entry-kind">类型</label><select id="entry-kind"><option value="qa">问答</option><option value="knowledge">知识卡</option></select></div>
+            <div class="field"><label for="entry-topic">主题</label><textarea id="entry-topic" rows="1" placeholder="例如 数据库" aria-describedby="entry-limits" required></textarea></div>
+          </div>
+          <div class="field"><label id="question-label" for="entry-question">问题</label><textarea id="entry-question" rows="2" aria-describedby="entry-limits" required></textarea></div>
+          <div class="field"><label id="answer-label" for="entry-answer">答案</label><textarea id="entry-answer" rows="4" aria-describedby="entry-limits" required></textarea></div>
+          <div class="field" role="group" aria-labelledby="alias-heading">
+            <h3 id="alias-heading">同义问法（选填）</h3>
+            <div id="entry-aliases"></div>
+            <div class="actions"><button type="button" id="add-alias">添加同义问法</button></div>
+          </div>
+          <p class="hint" id="entry-limits">主题最多 80 字，问题或标题 500 字，答案或正文 8000 字。同义问法最多 10 条，每条 500 字。</p>
+          <div class="actions">
+            <button class="primary" type="submit" id="save-entry">加入本批</button>
+            <button type="button" id="clear-entry" hidden>清空录入</button>
+            <button type="button" id="cancel-edit" hidden>取消编辑</button>
+          </div>
+          <p class="feedback" id="entry-feedback" role="status"></p>
+        </form>
+      </section>
+      <section class="panel" aria-labelledby="paste-heading">
+        <h2 id="paste-heading">批量粘贴 Excel</h2>
+        <p class="hint" id="paste-hint">选中 Excel 相邻两列并复制。问答按「问题、答案」排列，知识卡按「标题、正文」排列。同一批粘贴共用类型和主题。</p>
+        <form id="paste-form" autocomplete="off" novalidate>
+          <div class="fields">
+            <div class="field"><label for="paste-kind">类型</label><select id="paste-kind"><option value="qa">问答</option><option value="knowledge">知识卡</option></select></div>
+            <div class="field"><label for="paste-topic">主题</label><textarea id="paste-topic" rows="1" placeholder="例如 Python" required></textarea></div>
+          </div>
+          <div class="field"><label for="paste-text">粘贴两列内容</label><textarea id="paste-text" rows="8" aria-describedby="paste-hint" required></textarea></div>
+          <label class="check" for="paste-header"><input id="paste-header" type="checkbox"> 首行是表头</label>
+          <div class="actions">
+            <button type="submit">预览粘贴内容</button>
+            <button type="button" id="clear-paste" disabled>清空粘贴</button>
+          </div>
+          <p class="feedback" id="paste-feedback" role="status"></p>
+          <div class="paste-review" id="paste-review" hidden>
+            <div class="tools"><h3 id="paste-count"></h3><button class="primary" type="button" id="add-pasted">将预览加入本批</button></div>
+            <ul class="entry-list" id="paste-list"></ul>
+          </div>
+        </form>
+      </section>
+    </div>
+    <section class="panel" aria-labelledby="review-heading">
+      <div class="tools"><h2 id="review-heading">核对并导出</h2><p class="meta" id="entry-count">0 / 500 条</p></div>
+      <p class="hint">展开条目核对内容。带姓名、密钥、内部项目细节或可识别个人的数据请移除。请将改变对象、版本、条件或否定词的问法另列一题。</p>
+      <p class="feedback error" id="collisions" role="status"></p>
+      <p class="empty" id="empty-list">加入素材后，可在这里展开预览、编辑或删除。</p>
+      <ul class="entry-list" id="entry-list"></ul>
+      <div class="review-check">
+        <label class="check" for="public-reviewed"><input id="public-reviewed" type="checkbox" autocomplete="off" disabled> 我已核对所有条目可以公开，且无可识别的学生、项目信息和密钥。</label>
+        <label class="check" for="aliases-reviewed"><input id="aliases-reviewed" type="checkbox" autocomplete="off" disabled> 我已核对同义问法的对象、版本、条件和含义一致，或本批没有同义问法。</label>
+        <div class="actions"><button class="primary" type="button" id="export" disabled>下载已核对的增量 JSON</button></div>
+        <p class="feedback" id="export-feedback" role="status"></p>
+      </div>
+    </section>
+  </main>
+  <script>
+    'use strict';
+
+    const SCHEMA = 'hm-teacher-bank-v1';
+    const BATCH_LIMIT = 500;
+    const FILE_LIMIT = 32 * 1024 * 1024;
+    const ENTRY_KEYS = ['kind', 'topic', 'question', 'answer', 'aliases'];
+    const node = id => document.getElementById(id);
+    const entryForm = node('entry-form'), pasteForm = node('paste-form'), pasteText = node('paste-text');
+    const entryList = node('entry-list'), draftFile = node('draft-file');
+    const aliasList = node('entry-aliases'), addAliasButton = node('add-alias');
+    const publicReviewed = node('public-reviewed'), aliasesReviewed = node('aliases-reviewed');
+    const entries = [];
+    const renderedDetails = new WeakMap();
+    let editing = null, pastedEntries = [], changed = false, loading = false, hasWordingIssues = false;
+
+    function checkText(value, label, max) {
+      if (typeof value !== 'string') throw new Error(`${label}必须是文本。`);
+      if (/[\0-\x08\x0B\x0C\x0E-\x1F]/u.test(value)) throw new Error(`${label}包含不可见控制字符，请删除后重试。`);
+      const cleaned = value.replace(/\r\n?/g, '\n').trim();
+      if (!cleaned || [...cleaned].length > max) throw new Error(`${label}需要填写 1 至 ${max} 字。`);
+      return cleaned;
+    }
+
+    function exactKeys(value, keys) {
+      return value && typeof value === 'object' && !Array.isArray(value) &&
+        Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
+    }
+
+    function validateEntry(entry) {
+      if (!exactKeys(entry, ENTRY_KEYS)) throw new Error('条目字段与教师增量格式不一致。');
+      const { kind, topic, question, answer, aliases } = entry;
+      if (kind !== 'qa' && kind !== 'knowledge') throw new Error('类型必须为问答或知识卡。');
+      if (!Array.isArray(aliases) || aliases.length > 10) throw new Error('同义问法须为列表，每条素材最多 10 个。');
+      return {
+        kind,
+        topic: checkText(topic, '主题', 80),
+        question: checkText(question, kind === 'qa' ? '问题' : '标题', 500),
+        answer: checkText(answer, kind === 'qa' ? '答案' : '正文', 8000),
+        aliases: aliases.map((alias, index) => checkText(alias, `同义问法第 ${index + 1} 条`, 500))
+      };
+    }
+
+    function checkRoom(count) {
+      if (count > BATCH_LIMIT) throw new Error(`每批最多 ${BATCH_LIMIT} 条。请拆分批次或删除部分条目。`);
+    }
+
+    function parseIncrement(text) {
+      let data;
+      try {
+        data = JSON.parse(text.replace(/^\uFEFF/, ''));
+      } catch {
+        throw new Error('文件内容不是有效的 JSON。');
+      }
+      if (!exactKeys(data, ['schema', 'entries']) || data.schema !== SCHEMA || !Array.isArray(data.entries) || !data.entries.length) {
+        throw new Error('请选择此编辑器生成的教师增量 JSON。');
+      }
+      checkRoom(data.entries.length);
+      return data.entries.map((entry, index) => {
+        try {
+          return validateEntry(entry);
+        } catch (error) {
+          throw new Error(`第 ${index + 1} 条：${error.message}`);
+        }
+      });
+    }
+
+    function parseExcel(raw, kind, topic, hasHeader, existingCount) {
+      if (raw.length > 12_000_000) throw new Error('粘贴内容过长，请从 Excel 分批复制。');
+      const normalizedTopic = checkText(topic, '主题', 80);
+      const text = raw.replace(/\r\n?/g, '\n');
+      const result = [];
+      let cells = [], field = '', state = 'text', startLine = 1, line = 1, skipHeader = hasHeader;
+      function finishRow() {
+        cells.push(field);
+        const nonempty = cells.some(cell => cell.trim());
+        if (cells.length !== 2 && nonempty) {
+          throw new Error(`第 ${startLine} 行需要正好两列，请从 Excel 复制两个相邻列。`);
+        }
+        if (nonempty) {
+          if (skipHeader) {
+            skipHeader = false;
+          } else {
+            try {
+              checkRoom(existingCount + result.length + 1);
+              result.push(validateEntry({ kind, topic: normalizedTopic, question: cells[0], answer: cells[1], aliases: [] }));
+            } catch (error) {
+              throw new Error(`第 ${startLine} 行：${error.message}`);
+            }
+          }
+        }
+        cells = [];
+        field = '';
+        state = 'text';
+      }
+
+      for (let index = 0; index < text.length; index++) {
+        const char = text[index];
+        if (state === 'quoted') {
+          if (char === '"' && text[index + 1] === '"') {
+            field += '"';
+            index++;
+          } else if (char === '"') {
+            state = 'closed';
+          } else {
+            field += char;
+            if (char === '\n') line++;
+          }
+        } else if (char === '\t') {
+          cells.push(field);
+          field = '';
+          state = 'text';
+          if (cells.length === 2) throw new Error(`第 ${startLine} 行超过两列，请检查复制范围。`);
+        } else if (char === '\n') {
+          finishRow();
+          startLine = ++line;
+        } else if (state === 'closed') {
+          throw new Error(`第 ${startLine} 行的引号后应是列之间的制表符或换行。`);
+        } else if (char === '"' && !field) {
+          state = 'quoted';
+        } else {
+          field += char;
+        }
+      }
+      if (state === 'quoted') throw new Error(`第 ${startLine} 行有未闭合的引号，请从 Excel 重新复制。`);
+      finishRow();
+      if (!result.length) throw new Error('没有可加入的条目，请检查粘贴内容和表头选项。');
+      return result;
+    }
+
+    function feedback(id, message = '', error = false) {
+      const region = node(id);
+      region.textContent = message;
+      region.classList.toggle('error', error);
+    }
+
+    function make(tag, text = '', className = '') {
+      const element = document.createElement(tag);
+      element.textContent = text;
+      if (className) element.className = className;
+      return element;
+    }
+
+    function entryItem(entry, index, editable, open = false) {
+      const row = make('li'), details = make('details');
+      const title = entry.kind === 'qa' ? '问答' : '知识卡';
+      details.open = open;
+      details.append(make('summary', `${index + 1}. ${entry.question}`),
+        make('p', `${title} · ${entry.topic}`, 'meta'), make('p', entry.answer, 'entry-text'));
+      if (entry.aliases.length) details.append(make('p', `同义问法\n${entry.aliases.join('\n')}`, 'entry-text'));
+      const itemRow = make('div', '', 'item-row');
+      itemRow.append(details);
+      if (editable) {
+        renderedDetails.set(entry, details);
+        const edit = make('button', '编辑'), remove = make('button', '删除', 'danger');
+        edit.type = remove.type = 'button';
+        edit.setAttribute('aria-label', `编辑第 ${index + 1} 条`);
+        remove.setAttribute('aria-label', `删除第 ${index + 1} 条`);
+        edit.addEventListener('click', () => editEntry(entry));
+        remove.addEventListener('click', () => removeEntry(entry));
+        const actions = make('div', '', 'actions');
+        actions.append(edit, remove);
+        itemRow.append(actions);
+      }
+      row.append(itemRow);
+      return row;
+    }
+
+    function readEntryForm() {
+      return {
+        kind: node('entry-kind').value,
+        topic: node('entry-topic').value,
+        question: node('entry-question').value,
+        answer: node('entry-answer').value,
+        aliases: Array.from(aliasList.children, row => row.firstElementChild.value).filter(value => value.trim())
+      };
+    }
+
+    function hasPendingEntry() {
+      if (editing) return true;
+      const { question, answer, aliases } = readEntryForm();
+      return Boolean(question.trim() || answer.trim() || aliases.length);
+    }
+
+    function pendingInputs() {
+      return hasPendingEntry() || Boolean(pasteText.value.trim());
+    }
+
+    function updateControls() {
+      const hasEntries = Boolean(entries.length);
+      publicReviewed.disabled = aliasesReviewed.disabled = !hasEntries;
+      node('save-draft').disabled = !hasEntries || loading;
+      node('load-draft').disabled = loading;
+      node('export').disabled = !hasEntries || hasWordingIssues || !publicReviewed.checked || !aliasesReviewed.checked || loading;
+      node('clear-paste').disabled = !pasteText.value;
+    }
+
+    function renderEntries() {
+      node('entry-count').textContent = `${entries.length} / ${BATCH_LIMIT} 条`;
+      node('empty-list').hidden = Boolean(entries.length);
+      entryList.replaceChildren(...entries.map((entry, index) => entryItem(entry, index, true, renderedDetails.get(entry)?.open)));
+      const seen = { qa: new Map(), knowledge: new Map() }, issues = [];
+      entries.forEach(({ kind, question, aliases }, index) => {
+        for (const wording of [question, ...aliases]) {
+          const key = wording.normalize('NFKC').toLowerCase().replace(/[\s，,、？?。！!]/gu, '');
+          if (!key) {
+            issues.push(`第 ${index + 1} 条的标题、问题或同义问法缺少有效文字`);
+          } else if (seen[kind].has(key)) {
+            const first = seen[kind].get(key) + 1;
+            issues.push(first === index + 1 ? `第 ${first} 条有重复问法` : `第 ${first}、${index + 1} 条有重复文字`);
+          } else {
+            seen[kind].set(key, index);
+          }
+        }
+      });
+      hasWordingIssues = Boolean(issues.length);
+      const examples = [...new Set(issues)];
+      node('collisions').textContent = hasWordingIssues
+        ? `本批有需修正的文字。${examples.slice(0, 5).join('。')}。${examples.length > 5 ? '还有其他问题，请修改后继续检查。' : ''}`
+        : '';
+      publicReviewed.checked = aliasesReviewed.checked = false;
+      feedback('export-feedback');
+      updateControls();
+    }
+
+    function refreshEntryLabels() {
+      const isQa = node('entry-kind').value === 'qa';
+      node('question-label').textContent = isQa ? '问题' : '标题';
+      node('answer-label').textContent = isQa ? '答案' : '正文';
+      node('entry-heading').textContent = editing ? `编辑第 ${entries.indexOf(editing) + 1} 条` : '逐条录入';
+      node('save-entry').textContent = editing ? '保存修改' : '加入本批';
+      node('cancel-edit').hidden = !editing;
+      node('clear-entry').hidden = Boolean(editing) || !hasPendingEntry();
+      addAliasButton.disabled = aliasList.children.length >= 10;
+      Array.from(aliasList.children).forEach((row, index) => {
+        row.firstElementChild.setAttribute('aria-label', `同义问法第 ${index + 1} 条`);
+        row.lastElementChild.setAttribute('aria-label', `移除第 ${index + 1} 条同义问法`);
+      });
+    }
+
+    function addAlias(value = '') {
+      const row = make('div', '', 'alias-row');
+      const input = make('textarea'), remove = make('button', '移除');
+      input.value = value;
+      input.rows = 1;
+      input.setAttribute('aria-describedby', 'entry-limits');
+      remove.type = 'button';
+      remove.addEventListener('click', () => {
+        row.remove();
+        refreshEntryLabels();
+        addAliasButton.focus();
+      });
+      row.append(input, remove);
+      aliasList.append(row);
+      return input;
+    }
+
+    function resetEntry(keepTopic = false) {
+      editing = null;
+      if (!keepTopic) {
+        node('entry-topic').value = '';
+        node('entry-kind').value = 'qa';
+      }
+      node('entry-question').value = '';
+      node('entry-answer').value = '';
+      aliasList.replaceChildren();
+      refreshEntryLabels();
+    }
+
+    function editEntry(entry) {
+      if (editing !== entry) {
+        if (hasPendingEntry() && !window.confirm('逐条录入有未保存的内容。放弃后打开这条吗？')) return;
+        editing = entry;
+        for (const key of ['kind', 'topic', 'question', 'answer']) node(`entry-${key}`).value = entry[key];
+        aliasList.replaceChildren();
+        entry.aliases.forEach(alias => addAlias(alias));
+        refreshEntryLabels();
+        feedback('entry-feedback');
+      }
+      node('entry-question').focus();
+    }
+
+    function removeEntry(entry) {
+      const index = entries.indexOf(entry);
+      if (!window.confirm(`删除第 ${index + 1} 条素材吗？`)) return;
+      entries.splice(index, 1);
+      if (editing === entry) resetEntry();
+      refreshEntryLabels();
+      changed = true;
+      renderEntries();
+    }
+
+    function clearPreview() {
+      pastedEntries = [];
+      node('paste-list').replaceChildren();
+      node('paste-review').hidden = true;
+    }
+
+    function download(reviewed) {
+      const feedbackId = reviewed ? 'export-feedback' : 'draft-feedback';
+      if (pendingInputs()) {
+        feedback(feedbackId, '请先保存或取消逐条编辑，并加入或清空尚未提交的粘贴内容。', true);
+        return;
+      }
+      if (!entries.length || loading || (reviewed && (hasWordingIssues || !publicReviewed.checked || !aliasesReviewed.checked))) return;
+      const blob = new Blob([`${JSON.stringify({ schema: SCHEMA, entries }, null, 2)}\n`], { type: 'application/json;charset=utf-8' });
+      if (blob.size > FILE_LIMIT) {
+        feedback(feedbackId, '增量文件超过 32 MB，请拆分为较小的批次。', true);
+        return;
+      }
+      const url = URL.createObjectURL(blob);
+      const link = make('a');
+      link.href = url;
+      const date = new Date().toISOString().slice(0, 10);
+      link.download = `hm-teacher-${reviewed ? 'increment' : 'draft'}-${date}.json`;
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      changed = false;
+      feedback(feedbackId, reviewed ? '已发起增量下载。请从下载目录取得文件交总控复核。' : '已发起草稿下载。请妥善保管明文文件。');
+    }
+
+    entryForm.addEventListener('input', () => {
+      refreshEntryLabels();
+      feedback('entry-feedback');
+    });
+    addAliasButton.addEventListener('click', () => {
+      if (aliasList.children.length >= 10) return;
+      const input = addAlias();
+      refreshEntryLabels();
+      input.focus();
+    });
+    entryForm.addEventListener('submit', event => {
+      event.preventDefault();
+      try {
+        if (!editing) checkRoom(entries.length + 1);
+        const entry = validateEntry(readEntryForm());
+        if (editing) entries[entries.indexOf(editing)] = entry;
+        else entries.push(entry);
+        resetEntry(true);
+        changed = true;
+        renderEntries();
+        feedback('entry-feedback', '已保存到本批素材，可在下方展开核对。');
+        node('entry-question').focus({ preventScroll: true });
+      } catch (error) {
+        feedback('entry-feedback', error.message, true);
+      }
+    });
+    node('cancel-edit').addEventListener('click', () => {
+      if (!window.confirm('放弃这条素材的编辑吗？')) return;
+      resetEntry(true);
+      feedback('entry-feedback', '已取消编辑。');
+    });
+    node('clear-entry').addEventListener('click', () => {
+      if (!window.confirm('清空尚未加入本批的逐条录入内容吗？')) return;
+      resetEntry(true);
+      feedback('entry-feedback');
+    });
+
+    pasteForm.addEventListener('input', () => {
+      clearPreview();
+      feedback('paste-feedback');
+      updateControls();
+    });
+    pasteForm.addEventListener('submit', event => {
+      event.preventDefault();
+      clearPreview();
+      try {
+        pastedEntries = parseExcel(pasteText.value, node('paste-kind').value, node('paste-topic').value,
+          node('paste-header').checked, entries.length);
+        node('paste-list').replaceChildren(...pastedEntries.map((entry, index) => entryItem(entry, index, false, index === 0)));
+        node('paste-count').textContent = `预览 ${pastedEntries.length} 条`;
+        node('paste-review').hidden = false;
+        feedback('paste-feedback');
+      } catch (error) {
+        feedback('paste-feedback', error.message, true);
+      }
+    });
+    node('clear-paste').addEventListener('click', () => {
+      if (!window.confirm('清空尚未加入本批的粘贴内容吗？')) return;
+      pasteText.value = '';
+      clearPreview();
+      feedback('paste-feedback');
+      updateControls();
+    });
+    node('add-pasted').addEventListener('click', () => {
+      if (!pastedEntries.length) return;
+      try {
+        checkRoom(entries.length + pastedEntries.length);
+        const count = pastedEntries.length;
+        entries.push(...pastedEntries);
+        pasteText.value = '';
+        clearPreview();
+        changed = true;
+        renderEntries();
+        feedback('paste-feedback', `已将 ${count} 条加入本批，可在下方展开核对。`);
+      } catch (error) {
+        feedback('paste-feedback', error.message, true);
+      }
+    });
+
+    node('load-draft').addEventListener('click', () => draftFile.click());
+    draftFile.addEventListener('change', async () => {
+      const file = draftFile.files[0];
+      draftFile.value = '';
+      if (!file || loading) return;
+      loading = true;
+      updateControls();
+      try {
+        if (file.size > FILE_LIMIT) throw new Error('增量文件超过 32 MB，请先拆分文件。');
+        const loaded = parseIncrement(await file.text());
+        if ((entries.length || changed || pendingInputs()) &&
+            !window.confirm(`用文件中的 ${loaded.length} 条素材替换本批和未保存的输入吗？`)) {
+          feedback('draft-feedback', '已取消替换，仍保留本批素材和当前输入。');
+          return;
+        }
+        entries.splice(0, entries.length, ...loaded);
+        resetEntry();
+        pasteText.value = '';
+        clearPreview();
+        changed = false;
+        renderEntries();
+        feedback('entry-feedback');
+        feedback('paste-feedback');
+        feedback('draft-feedback', `已打开 ${loaded.length} 条素材。请重新核对后再导出。`);
+      } catch (error) {
+        feedback('draft-feedback', error.message, true);
+      } finally {
+        loading = false;
+        updateControls();
+      }
+    });
+
+    node('save-draft').addEventListener('click', () => download(false));
+    node('export').addEventListener('click', () => download(true));
+    publicReviewed.addEventListener('change', updateControls);
+    aliasesReviewed.addEventListener('change', updateControls);
+    window.addEventListener('beforeunload', event => {
+      if (changed || pendingInputs()) {
+        event.preventDefault();
+        event.returnValue = true;
+      }
+    });
+    refreshEntryLabels();
+    updateControls();
+  </script>
+</body>
+</html>

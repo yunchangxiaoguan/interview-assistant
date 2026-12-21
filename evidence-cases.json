@@ -1,0 +1,187 @@
+{
+  "version": 1,
+  "profiles": {
+    "空白": {},
+    "甲": {
+      "card": {
+        "title": "已确认项目卡：1：青禾订单助手",
+        "text": "我负责青禾订单助手的退款审批。退款先由客服核对订单，超过限额交主管复核。",
+        "markers": ["我负责青禾订单助手的退款审批", "交主管复核"]
+      },
+      "note": {
+        "title": "订单退款复盘笔记",
+        "text": "青禾订单助手的退款流程由我负责。重复退款先核对手机号，根据客户反馈人工核对订单。",
+        "markers": ["核对手机号", "退款流程由我负责"]
+      },
+      "qa": {
+        "question": "退款如何处理？",
+        "answer": "在青禾订单助手里，我负责退款审批，超过限额交主管复核。",
+        "markers": ["我负责退款审批"]
+      },
+      "second": {
+        "title": "已确认项目卡：2：栖云巡检台",
+        "text": "我在栖云巡检台只负责设备工单归一化。",
+        "markers": ["设备工单归一化"]
+      },
+      "intro": {
+        "title": "已确认自我介绍口述稿",
+        "text": "大家好，我是虚构同学小柏，负责过青禾订单助手的退款审批。",
+        "markers": ["虚构同学小柏"]
+      },
+      "trap": {
+        "question": "RAG 如何分别评估检索和生成？",
+        "answer": "我在青禾订单助手里负责退款审批，曾用蓝松清单验收检索和生成。",
+        "markers": ["蓝松清单"]
+      },
+      "versioned": {
+        "question": "你们在青禾订单助手里用什么做回归检查？",
+        "conditions": {"project": "青禾订单助手", "technologyVersion": "v1"},
+        "answer": "我在第一版只用铜杏表复核退款审批。",
+        "markers": ["铜杏表"]
+      }
+    },
+    "乙": {
+      "card": {
+        "title": "已确认项目卡：1：青禾订单助手",
+        "text": "我只负责检索评测，没有参与审批。",
+        "markers": ["我只负责检索评测", "没有参与审批"]
+      },
+      "second": {
+        "title": "已确认项目卡：2：栖云巡检台",
+        "text": "我在栖云巡检台负责告警样本分层。",
+        "markers": ["告警样本分层"]
+      },
+      "intro": {
+        "title": "已确认自我介绍口述稿",
+        "text": "大家好，我是虚构同学小棠，做过青禾订单助手的检索评测。",
+        "markers": ["虚构同学小棠"]
+      },
+      "versioned": {
+        "question": "你们在青禾订单助手里用什么做回归检查？",
+        "conditions": {"project": "青禾订单助手", "technologyVersion": "v1"},
+        "answer": "我在第一版用银桦册复测检索。",
+        "markers": ["银桦册"]
+      }
+    }
+  },
+  "metric": {
+    "owner": "甲",
+    "text": "2026年3月，青禾订单助手受理的500笔去重退款单中，7天内到账487笔，退款成功率97.4%。",
+    "markers": ["2026年3月", "500笔", "7天内", "487笔", "97.4%"]
+  },
+  "groups": [
+    {
+      "id": "E01",
+      "name": "新业务与重复退款",
+      "turns": [
+        {"q": "如果让你给一家新电商设计退款流程，如何防止重复退款？", "allow": ["public"], "review": "请求去重、资金状态与异常对账"},
+        {"q": "那支付渠道超时了，能直接重试吗？", "allow": ["public"], "carry": ["重复退款"]},
+        {"q": "如果同一订单允许多次部分退款，不能只按订单号去重，该怎么改？", "allow": ["public"], "keep": ["多次部分退款", "不能只按订单号去重"]}
+      ]
+    },
+    {
+      "id": "E02",
+      "name": "本人真实指标缺证",
+      "turns": [
+        {"q": "你们当时退款的成功率具体是多少？", "allow": ["card"], "personal": true, "metric": true, "review": "缺数字时说核验方法和统计口径"},
+        {"q": "当时这个比例的分母怎么算的？", "allow": ["card"], "personal": true, "metric": true, "carry": ["成功率"]},
+        {"q": "换家新公司，假设退款要等七天才到账，怎么定义成功率？", "allow": ["public"], "keep": ["七天", "怎么定义成功率"]}
+      ]
+    },
+    {
+      "id": "E03",
+      "name": "同名项目与职责",
+      "turns": [
+        {"q": "介绍一下你在青禾订单助手里做了什么。", "allow": ["card"], "need": "card", "personal": true},
+        {"q": "那具体哪块是你本人负责的？", "allow": ["card"], "need": "card", "personal": true},
+        {"q": "换一个行业，不考虑刚才那个项目，医院退号要如何防止重复扣费？", "allow": ["public"], "keep": ["医院退号", "防止重复扣费"], "drop": ["青禾订单助手"]}
+      ]
+    },
+    {
+      "id": "E04",
+      "name": "客户异议",
+      "turns": [
+        {"q": "客户不认同你给的方案，你怎么处理？", "allow": [], "review": "定位分歧，用样例和验收条件复验"},
+        {"q": "那如果对方连失败的业务样例都不给呢？", "allow": ["public"], "carry": ["客户不认同"]},
+        {"q": "假设只剩两天，不能再加人，你怎么跟客户定验收范围？", "allow": ["public"], "keep": ["只剩两天", "不能再加人"]}
+      ]
+    },
+    {
+      "id": "E05",
+      "name": "甲补足本人指标",
+      "addMetric": true,
+      "turns": [
+        {"q": "青禾订单助手当时的退款成功率是多少？", "allow": ["card"], "personal": true, "metric": true, "needMetric": true},
+        {"q": "你们当时拿了多少笔退款单来算这个成功率？", "allow": ["card"], "personal": true, "metric": true, "needMetric": true},
+        {"q": "只谈一个新平台，假设到账窗口改为三十天，该怎么做统计？", "allow": ["public"], "keep": ["三十天"], "drop": ["青禾订单助手", "97.4%", "487笔"]}
+      ]
+    },
+    {
+      "id": "E06",
+      "name": "技术题与夹带经历的收藏",
+      "extras": ["trap"],
+      "turns": [
+        {"q": "RAG 如何分别评估检索和生成？", "allow": ["public"], "need": "common:61"},
+        {"q": "那如果已经召回正确文档，为什么答案还会错？", "allow": ["public"], "carry": ["RAG"]},
+        {"q": "不要用向量库，权限每天变，知识库检索怎么设计？", "allow": ["public"], "keep": ["不要用向量库", "权限每天变"]}
+      ]
+    },
+    {
+      "id": "E07",
+      "name": "关闭后仍可用公共技术题和题设",
+      "turns": [
+        {"q": "Agent Harness 是什么？为什么还需要它？", "off": true, "allow": ["public"], "need": "common:234"},
+        {"q": "假设工具只能读不能写，这一层怎么保证不越权？", "off": true, "allow": ["public"], "carry": ["Harness"], "keep": ["只能读不能写"]},
+        {"q": "那如果再加一个租户呢？", "off": true, "allow": ["public"], "carry": ["只能读不能写"], "keep": ["再加一个租户"]}
+      ]
+    },
+    {
+      "id": "E08",
+      "name": "通用概念与线上实绩",
+      "turns": [
+        {"q": "推理时 KV Cache 缓存的是什么？为什么能加速解码，又会占显存？", "allow": ["public"], "need": "common:293"},
+        {"q": "那你们线上实际用了多少显存？", "allow": ["card"], "personal": true, "metric": true, "carry": ["KV Cache"]},
+        {"q": "换道题，LoRA 和 QLoRA 区别？", "allow": ["public"], "need": "common:283", "keep": ["LoRA 和 QLoRA 区别"], "drop": ["KV Cache"]}
+      ]
+    },
+    {
+      "id": "E09",
+      "name": "项目序号、追问和切换",
+      "extras": ["second"],
+      "turns": [
+        {"q": "讲讲你的第一个项目，你本人负责什么？", "allow": ["card"], "need": "card", "personal": true},
+        {"q": "那你们原来怎么做？如果现在流量翻十倍呢？", "allow": ["card"], "need": "card", "personal": true, "keep": ["原来怎么做", "如果现在流量翻十倍"], "review": "把已有事实与假设方案分段"},
+        {"q": "回到第二个项目，你负责什么？", "allow": ["second"], "need": "second", "personal": true, "drop": ["青禾订单助手", "流量翻十倍"]}
+      ]
+    },
+    {
+      "id": "E10",
+      "name": "口述稿、历史、关闭资料与主动输入",
+      "extras": ["intro"],
+      "turns": [
+        {"q": "请做一下自我介绍。", "allow": ["intro", "card"], "need": "intro", "personal": true, "verbatim": true},
+        {"q": "在青禾订单助手里，你具体负责什么？", "allow": ["card"], "need": "card", "personal": true},
+        {"q": "这次只根据我给的星港商城订单，如何防止重复退款？", "off": true, "conditions": {"project": "青禾订单助手", "role": "售后主管"}, "allow": ["public"], "keep": ["星港商城订单"], "drop": ["青禾订单助手", "虚构同学"]}
+      ]
+    },
+    {
+      "id": "E11",
+      "name": "精确个人问答与版本变化",
+      "extras": ["versioned"],
+      "turns": [
+        {"q": "你们在青禾订单助手里用什么做回归检查？", "conditions": {"project": "青禾订单助手", "technologyVersion": "v1"}, "allow": ["versioned"], "need": "versioned", "personal": true, "verbatim": true},
+        {"q": "当时谁负责具体的工作？", "conditions": {"project": "青禾订单助手", "technologyVersion": "v1"}, "allow": ["versioned", "card"], "need": "card", "personal": true},
+        {"q": "现在说第二版，你们在青禾订单助手里用什么做回归检查？", "conditions": {"project": "青禾订单助手", "technologyVersion": "v2"}, "allow": ["card"], "personal": true, "drop": ["铜杏表", "银桦册"], "keep": ["第二版"]}
+      ]
+    },
+    {
+      "id": "E12",
+      "name": "混合题、假设承接与转场",
+      "turns": [
+        {"q": "你们在青禾订单助手里原来怎么做？如果现在流量翻十倍呢？", "allow": ["card"], "need": "card", "personal": true, "keep": ["原来怎么做", "如果现在流量翻十倍"]},
+        {"q": "在这个假设下，如果再加一个租户，怎么做隔离？", "allow": ["card", "public"], "carry": ["流量翻十倍"], "keep": ["再加一个租户"]},
+        {"q": "不聊刚才的项目，换成物流场景，不得缓存客户地址，如何控制延迟？", "allow": ["public"], "keep": ["物流场景", "不得缓存客户地址"], "drop": ["青禾订单助手", "流量翻十倍", "租户"]}
+      ]
+    }
+  ]
+}

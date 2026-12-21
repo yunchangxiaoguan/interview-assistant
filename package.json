@@ -1,20 +1,25 @@
 {
-  "name": "interview-assistant-local",
-  "version": "0.9.0",
+  "name": "hm",
+  "productName": "云长 AI",
+  "version": "0.13.2",
   "private": true,
-  "description": "Local desktop assistant for interview practice",
+  "description": "云长 AI · 你的 AI 面试实战伙伴",
   "main": "main.cjs",
   "scripts": {
     "start": "electron .",
-    "test": "node --test *.test.cjs",
+    "test": "node --test *.test.cjs && node eval-evidence.cjs --strict",
+    "check:offline": "npm test && node eval-student.cjs --strict",
+    "check:desktop": "npm run smoke && electron . --self-test --submission-check && electron . --self-test --continuity-check",
     "smoke": "electron . --self-test",
     "package:mac": "node package-mac.cjs",
     "package:portable": "node package-portable.cjs --build"
   },
   "devDependencies": {
-    "electron": "45.3.3"
+    "electron": "45.3.3",
+    "rcedit": "5.0.2"
   },
   "dependencies": {
+    "jszip": "3.10.2",
     "mammoth": "1.13.0",
     "pdf-parse": "2.4.5",
     "ws": "8.23.0"

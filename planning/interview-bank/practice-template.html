@@ -1,0 +1,298 @@
+<!doctype html><html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';connect-src 'none';base-uri 'none';form-action 'none';style-src 'unsafe-inline';script-src 'sha256-__HASH__'">
+<title>云长 AI · 大模型应用开发口答练习</title><style>
+*{box-sizing:border-box}body{margin:0;background:#f5f7f4;color:#182724;font:16px/1.72 "Microsoft YaHei UI",system-ui,sans-serif}
+main{max-width:1110px;padding:0 24px 34px;margin:auto}
+header{display:flex;align-items:center;justify-content:space-between;padding:23px 0 20px;font-size:14px;gap:8px;color:#495f56}
+header strong{color:#173c32;font-size:16px}
+.hero{border-radius:19px;padding:24px 30px;background:linear-gradient(112deg,#123c31,#145c46);color:white;display:flex;gap:24px;align-items:center;justify-content:space-between}
+h1{font-size:clamp(24px,3vw,32px);letter-spacing:.04em;margin:0 0 3px;line-height:1.45}
+.hero p{margin:6px 0 0;font-size:15px;color:#e4eee6}.hero label{font-size:14px;display:block;color:#e4eee6}
+button,input,select{border:1px solid #bbd7c8;background:white;color:#184c3b;font:inherit;padding:8px 12px;border-radius:9px;max-width:100%;font-size:14px}
+button,select,summary{cursor:pointer}button:hover,button[aria-pressed=true]{background:#e1f2e6;color:#145c46}button:disabled{opacity:.5;cursor:default}select{width:284px;display:block;font-size:16px;margin-top:6px}button:focus-visible,summary:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #d88b13;outline-offset:3px}
+#guide{font-size:15px;color:#495f56;margin:15px 4px}
+.layout{display:grid;grid-template-columns:minmax(248px,32%) minmax(0,1fr);gap:18px;align-items:start}
+aside,article{background:white;border:1px solid #d7e3db;border-radius:16px;box-shadow:0 4px 15px #10306005}aside{padding:14px}input{width:100%;background:#f5f8f5}
+#list{margin-top:8px;max-height:57vh;overflow:auto;padding:3px}
+#list button{width:100%;text-align:left;line-height:1.6;padding:10px 8px;display:grid;grid-template-columns:2em 1fr;gap:5px;border:1px solid transparent;color:#495f56}
+#list button[aria-current=true]{background:#edf7f0;border-color:#bbd7c8;color:#145c46;font-weight:bold}
+#list b{font:600 14px/1.65 monospace;color:#145c46}#list b.good{color:#08755a}
+article{padding:24px 28px}#kicker{font-size:14px;font-weight:bold;color:#145c46;margin:0}
+h2{font-size:23px;line-height:1.55;margin:13px 0 15px}#focus{font-size:15px;color:#495f56}
+details{padding:12px 0;border-top:1px solid #dce7e0}summary{color:#145c46;font-size:16px;font-weight:600}
+.answer{padding:0 14px 6px;border-left:3px solid #5ba784}.answer p{margin:8px 0}.answer p:first-child{font-weight:600;color:#173c32}
+#task{padding:12px 15px;background:#f2f8f7;border-radius:8px;color:#165849;font-size:15px;margin:10px 0}
+.controls{border-top:1px solid #dce7e0;margin-top:14px;padding-top:16px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+#next{background:#145c46;color:white;border-color:#145c46}#progress{display:block;font-size:13px;margin:10px 3px 0;color:#495f56}progress{display:block;width:100%;height:6px;accent-color:#18735d;margin-top:8px}
+footer{font-size:13px;color:#495f56;margin-top:16px}.small{font-size:13px;color:#495f56}
+#stagebar:not([hidden]){margin-top:18px;display:flex;gap:12px;flex-wrap:wrap;justify-content:space-between;align-items:center}
+#stagebuttons{display:flex;gap:6px;flex-wrap:wrap}
+#stagebuttons button{font-weight:600}
+#stagebuttons [aria-pressed=true]{color:white;background:#145c46;border-color:#145c46}
+#stagebar label{display:flex;gap:6px;align-items:center;color:#173c32;font-size:15px;font-weight:600}
+#stagebar input{width:17px;height:17px;accent-color:#145c46}
+#list .extra{color:#855323}
+#list button[aria-current=true] .extra{color:#145c46}
+#kicker[data-type=extra]{color:#8c4f0a}
+aside,article{overflow-wrap:anywhere}
+[hidden]{display:none!important}
+.row{display:flex;gap:7px;align-items:center;flex-wrap:wrap;margin-top:8px}
+.row button,.row select{padding:6px 9px;flex:1 1 auto;width:auto;margin:0;font-size:14px}
+#all,#save{background:#145c46;color:white;border-color:#145c46}
+#editor{margin-top:12px}textarea{display:block;width:100%;min-height:140px;margin-top:8px;resize:vertical;padding:10px;font:inherit;border:1px solid #5ba784;border-radius:8px;color:#182724}
+#candidates button{display:block;width:100%;text-align:left;margin:5px 0}
+#files{border:0;padding:8px 0}#files summary{font-size:14px}
+#notice{color:#165849;font-size:14px;margin:0}
+#notice:empty{display:none}
+#list button{grid-template-columns:2.2em minmax(0,1fr)}
+#list span{overflow-wrap:anywhere}
+@media print{#editor,#files,#notice{display:none}}
+@media(max-width:760px){main{padding:0 12px 22px}header{padding:13px 0;font-size:12px}header strong{font-size:14px}.hero{display:block;padding:16px 18px}.hero label{margin-top:12px}select{width:100%}.layout{display:flex;flex-direction:column;align-items:stretch;gap:10px}article{padding:16px}h2{font-size:20px}aside{padding:10px}#list{max-height:126px}.hero p{font-size:14px}#guide{font-size:14px;margin:10px 2px}}
+@media print{aside,.controls,header,.hero label,footer{display:none}.hero,article{padding:0;color:black;background:white;border:none}.layout{display:block}body{background:white}}
+header strong{display:flex;align-items:center;gap:10px;color:#145c46}header svg{height:36px;width:36px}
+.choice-practice{display:grid;gap:9px;margin-block:16px}.choice-practice button{text-align:left;padding:11px;line-height:1.6;white-space:normal;justify-content:start}.choice-practice p{background:#e7f4ed;padding:12px;border-radius:9px;color:#114b39}
+</style></head><body><main>
+<header><strong>__BRAND_ICON__云长 AI · 大模型面试训练</strong><span>离线练习 · __VERSION__</span></header>
+<section class="hero"><div><h1>大模型应用开发 · 面试口答</h1><p>用一次报修请求串起 RAG、Agent 和上线评测。先独立回答，再核对每轮追问。</p></div><label>岗位与练习路线<select id="path"></select></label></section>
+<section id="stagebar" aria-label="选择项目练习环节"><nav id="stagebuttons"></nav><label><input id="core" type="checkbox">只练核心题</label></section>
+<p id="guide"></p>
+<div class="layout"><aside>
+<input type="search" id="search" autocomplete="off" maxlength="600" placeholder="输入问法、关键词或 #22" aria-label="在当前范围查题">
+<div class="row"><button id="all">查全部内容</button><button id="similar">找相近题</button><button id="home">回到主线</button></div>
+<div id="candidates" role="status"></div>
+<div class="row"><select id="kind" aria-label="题目类型"><option value="all">全部类型</option><option value="public">公共题</option><option value="knowledge">知识卡</option></select><select id="filter" aria-label="练习状态"><option value="all">全部状态</option><option value="enabled">已启用</option><option value="disabled">已停用</option><option value="edited">有个人稿</option></select></div>
+<span id="progress" role="status"></span><progress id="meter" value="0" max="10" aria-label="练习进度"></progress><nav id="list" aria-label="题目"></nav></aside>
+<article><p id="kicker"></p><h2 id="question" aria-live="polite"></h2><div id="focus"></div><div id="answers"></div><p id="task"></p>
+<div class="controls"><button id="prev">上一题</button><button id="done" aria-pressed="false">能独立复述</button><button id="next">下一题</button></div>
+<div class="row"><button id="toggle">停用本题</button><span class="small">停用后移出「已启用」和相近题。</span></div>
+<details id="editor"><summary>写我的回答</summary>
+<label class="small" for="draft">只写本人能核实的内容。改写主问回答，追问保留老师原文。</label>
+<textarea id="draft" maxlength="4000" autocomplete="off" spellcheck="false" placeholder="先说结论，再讲自己的做法、证据和取舍。"></textarea>
+<div class="row"><button id="save">保存到本页</button><button id="restore">恢复原文</button></div></details>
+<details id="files"><summary>下载或导入我的练习记录</summary>
+<p class="small">只导入本人在本版练习页下载的 JSON。文件含明文个人稿、停用编号和复述标记，请妥善保管。导入会替换本页记录，与 云长 AI 桌面版备份互不通用。</p>
+<button id="export">下载我的 JSON</button> <label for="import" class="small">导入我的 JSON</label><input type="file" id="import" accept=".json,application/json"></details>
+<p id="notice" role="status"></p><div class="small">仅本页临时保存。刷新或关闭前，请下载练习记录。</div></article></div>
+<footer>仅用于备考和知情模拟。示例均为虚构练习，个人职责、上线范围和业绩需要本人核实。本页不联网、不录音，不读写 云长 AI 桌面版资料。</footer>
+</main>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+'use strict';
+__SIMILAR__
+const {routes,items,revision}=JSON.parse(document.getElementById('data').textContent);
+const el=id=>document.getElementById(id);
+function make(tag,content){const element=document.createElement(tag);element.textContent=content;return element;}
+let route=routes[0], current=route.ids[0], results=route.ids;
+const full=routes.at(-1);
+let practiced=new Set(),disabled=new Set(),drafts=new Map();
+const pending=new Map();
+function notice(text){el('notice').textContent=text}
+let stageIndex=-1, pool=route.ids;
+for(const p of routes)el('path').append(new Option(p.label||p.name,p.name));
+function part(id){return route.stages?.find(s=>s.extension===id||s.core.includes(id))}
+function setPool(query=''){
+ const stages=route.stages,selected=stages?.[stageIndex];
+ pool=stages?(selected?[selected]:stages).flatMap(s=>el('core').checked?s.core:[...s.core,s.extension]):route.ids;
+ el('stagebar').hidden=!stages;
+ for(const [i,b] of Array.from(el('stagebuttons').children).entries())b.setAttribute('aria-pressed',String(i===stageIndex+1));
+ el('search').value=query;search();
+}
+for(const [i,title] of ['全程',...routes[0].stages.map((s,n)=>(n+1)+' '+s.title)].entries()){
+ const b=make('button',title);
+ b.onclick=()=>{stageIndex=i-1;current=null;setPool()};
+ el('stagebuttons').append(b);
+}
+el('core').onchange=()=>setPool();
+function drawList(){
+ el('list').replaceChildren();
+ for(const id of results){
+  const n=route.ids.indexOf(id)+1;
+  const button=make('button',''),num=make('b',practiced.has(id)?'✓':String(n).padStart(2,'0'));
+  if(practiced.has(id))num.className='good';
+  button.setAttribute('aria-current',String(id===current));
+  const stage=part(id),extra=stage?.extension===id;
+  const name=make('span',(disabled.has(id)?'【停用】':'')+(drafts.has(id)?'【我的】':'')+(extra?'【'+stage.extra+'加练】':'')+items[id].question);
+  if(extra)name.className='extra';
+  button.append(num,name);
+  button.onclick=()=>{current=id;render();scrollCurrent()};
+  el('list').append(button);
+ }
+ const total=pool.length,done=pool.filter(id=>practiced.has(id)).length;
+ el('progress').textContent='当前范围已复述 '+done+' / '+total+' 题'+(results.length<total?'　匹配 '+results.length+' 题':'');
+ el('meter').max=total;el('meter').value=done;
+ el('done').textContent=practiced.has(current)?'已复述 · 取消标记':'能独立复述';
+ el('done').setAttribute('aria-pressed',String(practiced.has(current)));
+}
+function render(){
+ el('guide').textContent=route.stages?.[stageIndex]?.goal||(route.stages&&el('core').checked?'16 道核心题。每一题先给结论，再说处理步骤和取舍，最后补上验证方法。':route.prompt);
+ drawList();
+ const record=items[current],i=results.indexOf(current);
+ el('prev').disabled=i<=0;el('next').disabled=i<0||i>=results.length-1;el('done').disabled=!record;
+ const segment=part(current),extra=segment?.extension===current&&!!record;
+ el('kicker').setAttribute('data-type',extra?'extra':'core');
+ const caption=segment?(segment.title+' · '+(extra?segment.extra+'加练':'核心')):((record?.kind==='knowledge'?'知识卡':'公共题')+' · '+record?.topic);
+ el('kicker').textContent=record?'第 '+(route.ids.indexOf(current)+1)+' 题　·　'+caption+'　#'+record.id+(disabled.has(current)?' · 已停用':''):'没有匹配的内容';
+ el('question').textContent=record?record.question:'试试「查全部内容」或「找相近题」，也可以清空关键词。';
+ el('focus').textContent=record?.focus||'';
+ el('task').hidden=!record;
+ el('answers').replaceChildren();
+ el('toggle').disabled=!record;
+ el('toggle').textContent=disabled.has(current)?'启用本题':'停用本题';
+ el('editor').hidden=!record;el('editor').open=false;
+ el('draft').value=pending.get(current)??drafts.get(current)??'';
+ el('editor').querySelector('summary').textContent=pending.has(current)?'继续编辑（尚未保存）':drafts.has(current)?'编辑我的回答':'写我的回答';
+ el('restore').disabled=!drafts.has(current)&&!pending.has(current);
+ notice('');
+ if(!record)return;
+ function panel(title,answer){
+  const d=document.createElement('details'),a=document.createElement('div');
+  d.append(make('summary',title));
+  a.className='answer';
+  for(const para of answer.split(/\n+/))a.append(make('p',para));
+  d.append(a);el('answers').append(d);
+ }
+ if(drafts.has(current))panel('看我的回答',drafts.get(current));
+ if(record.oral)panel('看口述短答',record.oral);
+ if(record.choice&&!disabled.has(current)){
+  const quiz=make('div',''),choices=record.choice,order=[0,1,2,3];
+  for(let n=3;n>0;n--){const k=Math.floor(Math.random()*(n+1));[order[n],order[k]]=[order[k],order[n]];}
+  for(const [j,oi] of order.entries()){
+   const b=make('button','ABCD'[j]+'　'+choices.options[oi]);b.type='button';
+   b.onclick=()=>{
+    for(const x of quiz.children)x.disabled=true;
+    const msg=make('p',(oi===0?'选对了':'选错了')+'，正确选项是 '+ 'ABCD'[order.indexOf(0)]+'。'+choices.reasons[oi]);
+    msg.setAttribute('role','status');quiz.append(msg);
+    for(const [k,i] of order.entries())panel('解析 '+ 'ABCD'[k]+' · '+(i===0?'正确':'易错'),choices.reasons[i]);
+   };
+   quiz.append(b);
+  }
+  quiz.className='choice-practice';el('answers').append(quiz);
+ }
+ panel(drafts.has(current)?'看老师原文':record.oral?'看详细讲解':'看参考回答',record.answer);
+ for(const [i,q] of (record.followups||[]).entries())panel('追问 '+(i+1)+'　'+q.question,q.answer);
+ el('task').textContent='动手练　'+(record.tip||'把题设换一个条件再回答。说清哪一步要改，哪一步仍然成立。');
+}
+function scrollCurrent(){el('list').querySelector('[aria-current=true]')?.scrollIntoView({block:'nearest'})}
+function step(delta){
+ const id=results[results.indexOf(current)+delta];if(!id)return;
+ current=id;render();scrollCurrent();
+}
+function selectRoute(next,query=''){
+ route=next;el('path').value=next.name;el('filter').value='all';el('kind').value='all';
+ stageIndex=-1;el('core').checked=false;current=null;setPool(query);
+}
+el('path').onchange=()=>selectRoute(routes.find(p=>p.name===el('path').value));
+el('all').onclick=()=>selectRoute(full,el('search').value);
+el('home').onclick=()=>selectRoute(routes[0]);
+const normalize=text=>text.normalize('NFKC').toLowerCase().replace(/[\s？?。！!，,]+/g,'');
+const index=full.ids.map(id=>{
+ const q=items[id],titles=[q.question,...q.aliases||[]].map(normalize);
+ const body=[q.topic,q.answer,q.focus,q.tip,...(q.followups||[]).flatMap(f=>[f.question,f.answer])].map(s=>normalize(s||''));
+ return [id,{titles,terms:[...titles,...body]}];
+});
+const lookup=new Map(index);
+function search(){
+ el('candidates').replaceChildren();
+ const term=normalize(el('search').value),filter=el('filter').value;
+ const kind=el('kind').value;
+ const eligible=pool.filter(id=>{
+  if(kind!=='all'&&kind!==(items[id].kind||'public'))return false;
+  if(filter==='disabled')return disabled.has(id);
+  if(filter==='enabled')return !disabled.has(id);
+  if(filter==='edited')return drafts.has(id);
+  return true;
+ });
+ const byNumber=/^#?\d+$/.test(term);
+ results=eligible.filter(id=>!term||(byNumber?Number(term.replace('#',''))===id:lookup.get(id).terms.some(t=>t.includes(term))));
+ const exact=term&&results.find(id=>lookup.get(id).titles.includes(term));
+ if(exact)current=exact;
+ if(!results.includes(current))current=results[0];
+ el('list').scrollTop=0;render();
+ if(!results.length&&term.length>=4&&!byNumber&&kind==='all'&&filter==='all')showNearby();
+}
+el('search').oninput=()=>{current=null;search()};
+el('filter').onchange=search;
+el('kind').onchange=search;
+el('similar').onclick=showNearby;
+function showNearby(){
+ const box=el('candidates'),term=el('search').value.trim();
+ const hits=similarStudyQuestions(term,full.ids.map(id=>items[id]),disabled);
+ box.replaceChildren();
+ box.append(make('p',!term?'先在上方输入问法。':!hits.length?'没有相近题，请换个问法。':'全库相近题 · 请先核对数字、否定和适用条件，再点选原题。'));
+ for(const hit of hits){
+  const button=make('button','#'+hit.id+' '+hit.question);
+  button.onclick=()=>selectRoute(full,'#'+hit.id);
+  box.append(button);
+ }
+};
+el('toggle').onclick=()=>{
+ const id=current;
+ if(disabled.has(id))disabled.delete(id);else disabled.add(id);
+ search();notice('#'+id+(disabled.has(id)?' 已停用。':' 已启用。'));
+};
+el('draft').oninput=()=>{
+ const text=el('draft').value;
+ if(text===(drafts.get(current)||''))pending.delete(current);else pending.set(current,text);
+ el('restore').disabled=!pending.has(current)&&!drafts.has(current);
+};
+el('save').onclick=()=>{
+ const answer=el('draft').value.trim();
+ if(!answer||answer.length>4000)return notice('请填写 1 到 4000 字的个人回答。');
+ drafts.set(current,answer);pending.delete(current);render();
+ el('answers').children[0].open=true;
+ notice('已保存到本页，关闭前请下载 JSON。');
+};
+el('restore').onclick=()=>{
+ if(!confirm('删除本题个人稿并恢复老师原文？启停和复述标记会保留。'))return;
+ const id=current;drafts.delete(id);pending.delete(id);search();notice('#'+id+' 已恢复老师原文。');
+};
+const format='HM-口答练习-1';
+el('export').onclick=()=>{
+ if(pending.size){
+  selectRoute(full,'#'+pending.keys().next().value);el('editor').open=true;
+  return notice('这道题有未保存的改动，请先保存或恢复原文，再下载。');
+ }
+ const data={format,revision,drafts:[...drafts],disabled:[...disabled],practiced:[...practiced]};
+ const url=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));
+ const link=document.createElement('a');
+ link.setAttribute('href',url);link.download='云长 AI-我的口答练习.json';link.click();
+ setTimeout(()=>URL.revokeObjectURL(url),30000);
+ notice('已请求下载，请确认文件保存成功再关闭。');
+};
+function validate(raw){
+ if(!raw||raw.format!==format||raw.revision!==revision||Object.keys(raw).length!==5)throw Error();
+ function validId(id){return Number.isSafeInteger(id)&&Object.hasOwn(items,id)}
+ function validList(list){return Array.isArray(list)&&list.length<=full.ids.length}
+ function ids(list){
+  if(!validList(list)||!list.every(validId)||new Set(list).size!==list.length)throw Error();
+  return new Set(list);
+ }
+ const saved=new Map();
+ if(!validList(raw.drafts))throw Error();
+ for(const pair of raw.drafts){
+  if(!Array.isArray(pair)||pair.length!==2)throw Error();
+  const [id,text]=pair;
+  if(!validId(id)||saved.has(id)||typeof text!=='string'||!text.trim()||text.length>4000)throw Error();
+  saved.set(id,text);
+ }
+ return {drafts:saved,disabled:ids(raw.disabled),practiced:ids(raw.practiced)};
+}
+el('import').onchange=async()=>{
+ const input=el('import'),file=input.files[0];
+ if(!file)return;
+ input.value='';input.disabled=true;
+ let data;
+ try{
+  if(file.size>9*1024*1024)throw Error();
+  data=validate(JSON.parse(await file.text()));
+ }catch{
+  return notice('导入失败，原记录未变。请选择本版练习页下载的有效 JSON（不超过 9 MB）。');
+ }finally{input.disabled=false}
+ if((pending.size||drafts.size||disabled.size||practiced.size)&&!confirm('用文件替换本页全部练习记录？未保存的改动也会清空。'))return;
+ pending.clear();({drafts,disabled,practiced}=data);
+ selectRoute(full);notice('已导入个人稿 '+drafts.size+' 份，停用 '+disabled.size+' 题，已复述 '+practiced.size+' 题。');
+};
+el('done').onclick=()=>{if(practiced.has(current))practiced.delete(current);else practiced.add(current);drawList()};
+el('prev').onclick=()=>step(-1);el('next').onclick=()=>step(1);selectRoute(routes[0]);
+</script></body></html>
