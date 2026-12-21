@@ -14,22 +14,15 @@ const { offlineAnswer, themes: commonThemes } = require('./common-bank.cjs');
 
 const selfTest = process.argv.includes('--self-test') || process.argv.includes('--integrated-check') || process.argv.includes('--vision-check');
 const offlinePractice=process.argv.includes('--offline-practice');
-app.setName('HM');
-if (process.platform==='win32') app.setAppUserModelId('HM');
-if (selfTest) app.setPath('userData', fs.mkdtempSync(path.join(os.tmpdir(), 'hm-test-')));
-else if(offlinePractice){
-  const isolated=path.join(app.getPath('appData'),'HM-Offline-Practice');
-  fs.mkdirSync(isolated,{recursive:true});
-  app.setPath('userData',isolated);
-  app.setPath('sessionData',isolated);
-}
-else if (!app.commandLine.hasSwitch('user-data-dir')) {
-  // Keep the original Chromium profile, including the key used to decrypt saved service credentials.
-  const legacy=path.join(app.getPath('appData'),'Interview Assistant Local');
-  if (!fs.existsSync(path.join(app.getPath('userData'),'knowledge.sqlite')) && fs.existsSync(path.join(legacy,'knowledge.sqlite'))) {
-    app.setPath('userData',legacy);
-    app.setPath('sessionData',legacy);
-  }
+const {productName}=require('./package.json');
+const {profilePath}=require('./profile-path.cjs');
+app.setName(productName);
+if (process.platform==='win32') app.setAppUserModelId('Yunchang.AI');
+if(selfTest || offlinePractice || !app.commandLine.hasSwitch('user-data-dir')){
+ const dir=selfTest ? fs.mkdtempSync(path.join(os.tmpdir(),'hm-test-')) : profilePath(app.getPath('appData'),offlinePractice);
+ fs.mkdirSync(dir,{recursive:true});
+ app.setPath('userData',dir);
+ app.setPath('sessionData',dir);
 }
 let win, store, settings, capture, tray, trayMenu, asrEpoch=0;
 const activeAnswers = new Map();
@@ -153,14 +146,14 @@ function restoreWindow(){
 }
 function installTray(){
   try{
-    const icon=nativeImage.createFromPath(path.join(__dirname,'tray.png'));
+    const icon=nativeImage.createFromPath(path.join(__dirname,'app-icon_64.png'));
     if(icon.isEmpty())return;
     tray=new Tray(process.platform === 'darwin' ? icon.resize({width:18,height:18}) : icon);
-    tray.setToolTip('HM');
+    tray.setToolTip(productName);
     trayMenu=Menu.buildFromTemplate([
-      {id:'restore',label:'打开 HM',click:restoreWindow},
+      {id:'restore',label:'打开 '+productName,click:restoreWindow},
       {type:'separator'},
-      {id:'exit',label:'退出 HM',click:()=>app.quit()}
+      {id:'exit',label:'退出 '+productName,click:()=>app.quit()}
     ]);
     tray.setContextMenu(trayMenu);tray.on('click',restoreWindow);
   }catch{tray?.destroy();tray=null;trayMenu=null;}
@@ -179,9 +172,9 @@ async function boot() {
   capture=installScreenshotHandlers({ipcMain,globalShortcut,getWindow:()=>win,preload,
     enabled:!offlinePractice,onShortcut:()=>send('capture:shortcut')});
   if(process.platform==='win32'){
-    const showHM=()=>{capture.cancelCapture();restoreWindow();};
-    openShortcut=['Control+Alt+H','Control+Shift+F9'].find(key=>globalShortcut.register(key,showHM))??null;
-    if(openShortcut&&trayAvailable())tray.setToolTip('HM · '+openShortcut.replace('Control','Ctrl')+' 唤起窗口');
+    const showWindow=()=>{capture.cancelCapture();restoreWindow();};
+    openShortcut=['Control+Alt+H','Control+Shift+F9'].find(key=>globalShortcut.register(key,showWindow))??null;
+    if(openShortcut&&trayAvailable())tray.setToolTip(productName+' · '+openShortcut.replace('Control','Ctrl')+' 唤起窗口');
   }
   handle('app:info',()=>({version:app.getVersion(),platform:process.platform,trayAvailable:trayAvailable(),dataPath,protected:win.isContentProtected(),openShortcut,shortcutRegistered:capture.shortcutRegistered,offlinePractice,asrConfigured:settings.get().asrKeyConfigured}));
   handle('audio:open-volume-mixer',async ()=>{
@@ -269,7 +262,7 @@ async function boot() {
     if(!recording)throw Error('未找到当前人物的录制场次');
     const date=new Date(recording.started);
     const stamp=new Date(date.getTime()-date.getTimezoneOffset()*60000).toISOString().slice(0,19).replace('T','_').replaceAll(':','-');
-    const chosen=await dialog.showSaveDialog(win,{title:'导出本场录音',defaultPath:path.join(app.getPath('downloads'),'HM-录音-'+stamp+'.wav'),filters:[{name:'WAV 音频',extensions:['wav']}]});
+    const chosen=await dialog.showSaveDialog(win,{title:'导出本场录音',defaultPath:path.join(app.getPath('downloads'),'云长 AI-录音-'+stamp+'.wav'),filters:[{name:'WAV 音频',extensions:['wav']}]});
     if(chosen.canceled)return null;
     if(path.extname(chosen.filePath).toLowerCase()!=='.wav')throw Error('请使用 .wav 文件扩展名保存录音。');
     await store.reviews.exportAudio(profileId,sessionId,chosen.filePath);
@@ -377,7 +370,7 @@ async function boot() {
   });
   ipcMain.on('asr:frame',(event,frame)=>{if(!trusted(event) || !frame || !['system','mic'].includes(frame.source))return;try{recognizers.get(frame.source)?.sendFrame(frame);}catch{send('asr:status',{source:frame.source,state:'error',message:'音频发送失败，请暂停后重试'});}});
   handle('backup:export',async()=>{
-    const chosen=await dialog.showSaveDialog(win,{title:'备份本地资料（不含密钥）',defaultPath:'HM-backup.json',filters:[{name:'资料备份',extensions:['json']}]});
+    const chosen=await dialog.showSaveDialog(win,{title:'备份本地资料（不含密钥）',defaultPath:'云长 AI-资料备份.json',filters:[{name:'资料备份',extensions:['json']}]});
     if(chosen.canceled)return null;
     const {exportProfiles}=require('./backup.cjs');fs.writeFileSync(chosen.filePath,JSON.stringify(exportProfiles(store),null,2));return {saved:true};
   });

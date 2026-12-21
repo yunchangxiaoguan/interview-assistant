@@ -4,7 +4,7 @@ const path = require('node:path');
 const crypto = require('node:crypto');
 const { execFileSync, spawnSync } = require('node:child_process');
 
-const SOURCE_FILES = Object.freeze(['tray.png','main.cjs','opening.cjs','studio.js','studio.css','series.json','oral-series.cjs','answer-routing.cjs','practice-coach.cjs','interview-reasoning.cjs','case-context.cjs','measure-logic.cjs','intent-classifier.cjs','intent-weights.json','spoken-response.cjs','decision-guide.cjs','practice-evidence.cjs','practice-diagnosis.cjs','practice-methods.cjs','explain-turn.cjs','turn-plan.cjs','semantic-router.cjs','workflow-brief.cjs','resume-evidence.js','intent-plan.cjs','evidence-answer.cjs','spoken-methods.cjs','practice-response.cjs','business-response.cjs','technical-response.cjs','preload.cjs','desktop.cjs','capture-main.cjs','capture-session.js','opus-transport.js','asr.cjs','knowledge.cjs','common-bank.cjs','common-bank.json','practice-cards.json','practice-themes.json','practice-paths.json','preparation.js','backup.cjs','document-import.cjs','settings.cjs','providers.cjs','service-errors.cjs','service-check.cjs','service-sample.wav','service-sample.png','questions.js','spoken-context.js','index.html','ui.js','styles.css','region.html','region.js','portable-check.cjs','answer-continuity-check.cjs','review.cjs','review-page.html']);
+const SOURCE_FILES = Object.freeze(['profile-path.cjs','app-icon.svg','brand-hero.svg','assistant-avatar.svg','favicon.ico','app-icon_64.png','main.cjs','opening.cjs','studio.js','studio.css','series.json','oral-series.cjs','answer-routing.cjs','practice-coach.cjs','interview-reasoning.cjs','case-context.cjs','measure-logic.cjs','intent-classifier.cjs','intent-weights.json','spoken-response.cjs','decision-guide.cjs','practice-evidence.cjs','practice-diagnosis.cjs','practice-methods.cjs','explain-turn.cjs','turn-plan.cjs','semantic-router.cjs','workflow-brief.cjs','resume-evidence.js','intent-plan.cjs','evidence-answer.cjs','spoken-methods.cjs','practice-response.cjs','business-response.cjs','technical-response.cjs','preload.cjs','desktop.cjs','capture-main.cjs','capture-session.js','opus-transport.js','asr.cjs','knowledge.cjs','common-bank.cjs','common-bank.json','practice-cards.json','practice-themes.json','practice-paths.json','preparation.js','backup.cjs','document-import.cjs','settings.cjs','providers.cjs','service-errors.cjs','service-check.cjs','service-sample.wav','service-sample.png','questions.js','spoken-context.js','index.html','ui.js','styles.css','region.html','region.js','portable-check.cjs','answer-continuity-check.cjs','review.cjs','review-page.html']);
 const json = file => JSON.parse(fs.readFileSync(file, 'utf8'));
 const slash = value => value.split(path.sep).join('/');
 const hash = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
@@ -90,7 +90,7 @@ function writeApplication(p, app, productName) {
 function build({ root = __dirname, zip = false, outputDirectory } = {}) {
   if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('Build on Windows x64');
   const p = plan(root), stamp = new Date().toISOString().replace(/[-:.]/g,'');
-  if (p.pkg.name !== 'hm' || p.pkg.productName !== 'HM') throw new Error('Windows portable package requires name hm and productName HM');
+  if (p.pkg.name !== 'hm' || p.pkg.productName !== '云长 AI') throw new Error('Windows portable package requires name hm and productName 云长 AI');
   const executable = p.pkg.productName + '.exe';
   if (!fs.readFileSync(path.join(p.root,'main.cjs'),'utf8').includes('./portable-check.cjs')) throw new Error('Integrate packaged --self-test in main.cjs before building');
   const output = path.join(outputDirectory?path.resolve(outputDirectory):path.join(p.root,'dist'),`${p.pkg.productName}-${p.pkg.version}-win32-x64-${stamp}`);
@@ -102,6 +102,7 @@ function build({ root = __dirname, zip = false, outputDirectory } = {}) {
     copyTree(runtimeExe,path.join(output,executable));
     const rcEdit = path.join(p.root,'node_modules','rcedit','bin','rcedit-x64.exe');
     execFileSync(rcEdit, [path.join(output,executable),
+      '--set-icon',path.join(p.root,'favicon.ico'),
       '--set-version-string','ProductName',p.pkg.productName,
       '--set-version-string','FileDescription',p.pkg.productName,
       '--set-version-string','InternalName',executable,
@@ -113,24 +114,37 @@ function build({ root = __dirname, zip = false, outputDirectory } = {}) {
     writeApplication(p,app,p.pkg.productName);
     fs.copyFileSync(path.join(p.root,'PORTABLE.md'),path.join(output,'PORTABLE.md'));
     fs.copyFileSync(path.join(p.root,'README-student.md'),path.join(output,'README.md'));
-    require('./manual.cjs').writeGuide(p.root,path.join(output,'HM-操作手册.html'));
+    require('./manual.cjs').writeGuide(p.root,path.join(output,'云长 AI-操作手册.html'));
     const practice=require(path.join(p.root,'planning','interview-bank','export-practice.cjs'));
-    fs.writeFileSync(path.join(output,'HM-大模型应用开发口答练习.html'),practice.html,'utf8');
+    fs.writeFileSync(path.join(output,'云长 AI-大模型应用开发口答练习.html'),practice.html,'utf8');
     fs.writeFileSync(path.join(output,'THIRD_PARTY_NOTICES.txt'),'Electron '+p.electronVersion+' — see LICENSE and LICENSES.chromium.html\n\n'+p.packages.map(entry=>`${entry.name}@${entry.version}\nLicense: ${typeof entry.license==='string'?entry.license:JSON.stringify(entry.license)}\nPackage: resources/app/${entry.path}\n`).join('\n'));
     // The runtime discovers resources/app itself. No Node/npm/Electron resolver or external app path is involved.
     fs.copyFileSync(path.join(p.root,'Check-Services.cmd'),path.join(output,'Check-Services.cmd'));
-    fs.copyFileSync(path.join(p.root,'hm-launch.cjs'),path.join(output,'hm-launch.cjs'));
-    fs.writeFileSync(path.join(output,'Launch.cmd'),`@echo off\r\nsetlocal\r\nset ELECTRON_RUN_AS_NODE=\r\nset NODE_PATH=\r\nset NODE_OPTIONS=\r\nif not "%~1"=="" goto direct\r\nset ELECTRON_RUN_AS_NODE=1\r\nstart "" "%~dp0${executable}" "%~dp0hm-launch.cjs"\r\nexit /b\r\n:direct\r\nstart "" "%~dp0${executable}" %*\r\n`,'ascii');
-    fs.writeFileSync(path.join(output,'Offline.cmd'),'@echo off\r\nsetlocal\r\nset ELECTRON_RUN_AS_NODE=\r\nset NODE_PATH=\r\nset NODE_OPTIONS=\r\nstart "" "%~dp0'+executable+'" --offline-practice\r\n','ascii');
+    fs.copyFileSync(path.join(p.root,'hm-launch.cjs'),path.join(output,'launcher.cjs'));
+    fs.writeFileSync(path.join(output,'Launch.cmd'),`@echo off\r\nsetlocal\r\nchcp 65001 >nul\r\nset ELECTRON_RUN_AS_NODE=\r\nset NODE_PATH=\r\nset NODE_OPTIONS=\r\nif not "%~1"=="" goto direct\r\nset ELECTRON_RUN_AS_NODE=1\r\nstart "" "%~dp0${executable}" "%~dp0launcher.cjs"\r\nexit /b\r\n:direct\r\nstart "" "%~dp0${executable}" %*\r\n`,'utf8');
+    fs.writeFileSync(path.join(output,'Offline.cmd'),'@echo off\r\nsetlocal\r\nchcp 65001 >nul\r\nset ELECTRON_RUN_AS_NODE=\r\nset NODE_PATH=\r\nset NODE_OPTIONS=\r\nstart "" "%~dp0'+executable+'" --offline-practice\r\n','utf8');
     const manifest={schemaVersion:1,productName:p.pkg.productName,appVersion:p.pkg.version,electronVersion:p.electronVersion,platform:'win32',arch:'x64',createdAt:new Date().toISOString(),sourceLockSHA256:p.lockHash,appPath:'resources/app',executable,launcher:'Launch.cmd',sourceFiles:p.sourceFiles,rootDependencies:p.rootEdges,dependencies:p.packages,files:files(output)};
     fs.writeFileSync(path.join(output,'portable-manifest.json'),JSON.stringify(manifest,null,2));
     const result=require('./portable-check.cjs').verifyPortable(output);
     if(zip){
       const zipPath=output+'.zip';
       if(fs.existsSync(zipPath))throw new Error('ZIP already exists');
-      // Windows ships bsdtar; argument arrays avoid shell quoting and optional PowerShell module dependencies.
-      const compressed=spawnSync(path.join(process.env.SystemRoot || 'C:\\Windows','System32','tar.exe'),['-a','-c','-f',zipPath,'-C',path.dirname(output),path.basename(output)],{encoding:'utf8',windowsHide:true});
-      if(compressed.status!==0)throw new Error('ZIP creation failed: '+compressed.stderr);
+      // Windows bsdtar writes local code-page names without the ZIP Unicode flag.
+      // Use a UTF-8 archive and forward slashes for extraction on any Windows locale.
+      const zipScript = [
+        "$ErrorActionPreference='Stop'",
+        "Add-Type -AssemblyName System.IO.Compression,System.IO.Compression.FileSystem",
+        "$dir=$env:YC_BUILD_DIR",
+        "$archive=[IO.Compression.ZipFile]::Open($env:YC_ARCHIVE,[IO.Compression.ZipArchiveMode]::Create,[Text.Encoding]::UTF8)",
+        "try {foreach ($file in [IO.Directory]::EnumerateFiles($dir,'*',[IO.SearchOption]::AllDirectories)) {",
+        "  $entry=$env:YC_FOLDER+$file.Substring($dir.Length).Replace('\\','/')",
+        "  [void][IO.Compression.ZipFileExtensions]::CreateEntryFromFile($archive,$file,$entry,[IO.Compression.CompressionLevel]::Optimal)",
+        "}} finally {$archive.Dispose()}"
+      ].join('\n');
+      const compressed=spawnSync(path.join(process.env.SystemRoot || 'C:\\Windows','System32','WindowsPowerShell','v1.0','powershell.exe'),
+        ['-NoProfile','-NonInteractive','-EncodedCommand',Buffer.from(zipScript,'utf16le').toString('base64')],
+        {encoding:'utf8',windowsHide:true,env:{...process.env,YC_BUILD_DIR:output,YC_ARCHIVE:zipPath,YC_FOLDER:p.pkg.productName+'-'+p.pkg.version}});
+      if(compressed.status!==0)throw new Error('ZIP creation failed: '+(compressed.error?.message||compressed.stderr));
       result.zipPath=zipPath;result.zipSHA256=hash(zipPath);
     }
     return {...result,output};

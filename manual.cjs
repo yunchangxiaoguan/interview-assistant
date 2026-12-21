@@ -41,7 +41,7 @@ function renderContent(lines) {
 function renderManual(markdown,version){
   const [intro,...parts]=markdown.trim().replace(/\r/g,'').split(/^## /m);
   const [heading,...lead]=intro.trim().split('\n');
-  if(heading!=='# HM 学生操作手册 · Windows '+version||!parts.length)throw Error('Update README-student.md for '+version);
+  if(heading!=='# 云长 AI 学生操作手册 · Windows '+version||!parts.length)throw Error('Update README-student.md for '+version);
   const links=[],chapters=[];
   for(const part of parts){
     const [title,...lines]=part.split('\n'),num=title.slice(0,2),name=esc(title.slice(3));
@@ -54,30 +54,30 @@ function renderManual(markdown,version){
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>${esc(heading.slice(2))}</title>
 <style>
-*{box-sizing:border-box}body{background:#f3f6fb;color:#1b3049;margin:0;font:16px/1.8 "Segoe UI","Microsoft YaHei",sans-serif;overflow-wrap:anywhere}
+*{box-sizing:border-box}body{background:#f5f7f4;color:#182724;margin:0;font:16px/1.8 "Segoe UI","Microsoft YaHei",sans-serif;overflow-wrap:anywhere}
 main{max-width:1210px;margin:auto;padding:30px 28px 70px;display:grid;grid-template-columns:265px minmax(0,1fr);gap:26px}aside{position:sticky;top:20px;align-self:start;max-height:calc(100vh - 40px);overflow:auto;padding:6px}article{min-width:0}
-.brand{display:flex;align-items:center;gap:12px;font-size:19px;font-weight:700;margin-bottom:20px}.brand b{background:#174ed1;color:white;padding:6px 10px;border-radius:11px}
-a{color:#1442a7;text-decoration:none}a:hover{text-decoration:underline}a:focus-visible,input:focus-visible,button:focus-visible{outline:3px solid #1273df;outline-offset:2px}
-input,button{max-width:100%;font:inherit;border-radius:9px;padding:8px 12px;border:1px solid #b4c6df;background:white;color:#173e76}input{width:100%}button{cursor:pointer}
-nav{margin:10px 0 18px}nav a{display:block;font-size:14px;color:#284765;padding:8px 4px;line-height:1.6}nav b{margin-right:10px;color:#3160b4;font-variant-numeric:tabular-nums}
-header,section{border-radius:16px;padding:26px 34px;background:white;border:1px solid #dce5f1;margin-bottom:18px;scroll-margin-top:18px}header{background:#0f3566;color:white;border:0}header p{color:#e6f1ff;margin:.6em 0}header strong{font-size:14px;letter-spacing:.05em;color:#a6dcff}
-h1,h2,h3{line-height:1.45;margin:0 0 .65em}h1{font-size:32px;margin:8px 0}h2{font-size:23px;color:#102f57}h2 span{color:#2257c3;margin-right:14px}h3{font-size:18px;margin-top:1.35em}p{margin:.8em 0}
-li{padding-left:.35em;margin:8px 0}li::marker{font-weight:700;color:#2154b9}ul,ol{padding-left:1.55em}blockquote,.note{border-left:4px solid #2a65dc;background:#eef5ff;padding:14px 18px;margin:18px 0;border-radius:0 9px 9px 0}blockquote{font-weight:600;color:#123f87}.note{border-color:#d18b23;background:#fff7e7;color:#64430d}section>:last-child{margin-bottom:0}
-table{width:100%;border-collapse:collapse;line-height:1.7;font-size:15px}th,td{padding:11px 13px;vertical-align:top;text-align:left;border:1px solid #dbe4ef}th{background:#eaf2fd;color:#17477e}td:first-child{width:26%;font-weight:600}tbody tr:nth-child(even){background:#f8fafc}code{background:#ecf1f8;color:#133e83;padding:.14em .3em;border-radius:4px;font: .94em Consolas,monospace}
+.brand{display:flex;align-items:center;gap:12px;font-size:19px;font-weight:700;margin-bottom:20px}.brand svg{width:42px;height:42px}
+a{color:#145c46;text-decoration:none}a:hover{text-decoration:underline}a:focus-visible,input:focus-visible,button:focus-visible{outline:3px solid #198860;outline-offset:2px}
+input,button{max-width:100%;font:inherit;border-radius:9px;padding:8px 12px;border:1px solid #c7d7cd;background:white;color:#145c46}input{width:100%}button{cursor:pointer}
+nav{margin:10px 0 18px}nav a{display:block;font-size:14px;color:#23473d;padding:8px 4px;line-height:1.6}nav b{margin-right:10px;color:#155c46;font-variant-numeric:tabular-nums}
+header,section{border-radius:16px;padding:26px 34px;background:white;border:1px solid #d7e3db;margin-bottom:18px;scroll-margin-top:18px}header{background:#113f33;color:white;border:0}header p{color:#e6f2e9;margin:.6em 0}header strong{font-size:14px;letter-spacing:.05em;color:#f4cf88}
+h1,h2,h3{line-height:1.45;margin:0 0 .65em}h1{font-size:32px;margin:8px 0}h2{font-size:23px;color:#133c31}h2 span{color:#145c46;margin-right:14px}h3{font-size:18px;margin-top:1.35em}p{margin:.8em 0}
+li{padding-left:.35em;margin:8px 0}li::marker{font-weight:700;color:#145c46}ul,ol{padding-left:1.55em}blockquote,.note{border-left:4px solid #145c46;background:#edf6ef;padding:14px 18px;margin:18px 0;border-radius:0 9px 9px 0}blockquote{font-weight:600;color:#173d32}.note{border-color:#d18b23;background:#fff7e7;color:#64430d}section>:last-child{margin-bottom:0}
+table{width:100%;border-collapse:collapse;line-height:1.7;font-size:15px}th,td{padding:11px 13px;vertical-align:top;text-align:left;border:1px solid #dbe4ef}th{background:#eef4ee;color:#145c46}td:first-child{width:26%;font-weight:600}tbody tr:nth-child(even){background:#f8fafc}code{background:#f1f5f3;color:#15513f;padding:.14em .3em;border-radius:4px;font: .94em Consolas,monospace}
 [hidden]{display:none!important}#status{font-size:14px;color:#51667d}#status:empty{display:none}footer{display:flex;justify-content:space-between;font-size:14px;color:#476287}
 @media(max-width:880px){main{display:block;padding:16px}aside{position:static;max-height:none;padding:3px 2px 16px}nav{display:grid;grid-template-columns:1fr 1fr;gap:2px 12px}.brand{margin-bottom:10px}header,section{padding:18px}h2{font-size:21px}h1{font-size:27px}th,td{padding:8px}table{font-size:14px}body{font-size:15px}aside button{font-size:14px}}
 @media(max-width:480px){main{padding:10px}header,section{padding:15px}nav a{font-size:13px}nav b{margin-right:5px}th,td{padding:6px}h2 span{margin-right:8px}}
 @page{margin:16mm 14mm}
 @media print{aside,footer,#empty{display:none!important}body{background:white;font-size:11pt;line-height:1.6}main{display:block;padding:0}header,section,section[hidden]{display:block!important;background:white;border:0;padding:0;color:black}header p,header strong{color:black}h1,h2,h3{break-after:avoid}li,tr,blockquote,.note{break-inside:avoid}table{font-size:10pt}th,td{padding:5pt}h2{border-top:2px solid #174ed1;padding-top:8pt;font-size:16pt}h1{font-size:22pt}}
 </style></head>
-<body id="top"><main><aside><div class="brand"><b>HM</b>学生操作手册</div>
+<body id="top"><main><aside><div class="brand">${fs.readFileSync(path.join(__dirname,'app-icon.svg'),'utf8').replace('<svg ','<svg aria-hidden="true" ')}<span>云长 AI · 学生手册</span></div>
 <div id="tools" hidden><input id="find" type="search" placeholder="搜索操作，例如 导出" aria-label="搜索章节和正文" autocomplete="off"><p id="status" role="status"></p></div>
 <nav aria-label="章节目录">${links.join('\n')}</nav>
 <button id="print" type="button" hidden>打印全册 / 保存 PDF</button></aside>
-<article><header><strong>WINDOWS x64　·　${esc(version)}　/　内部验收版</strong><h1>从第一道题到整场复盘</h1>${renderContent(lead)}</header>
+<article><header><strong>云长 AI　/　你的 AI 面试实战伙伴　·　Windows x64　·　${esc(version)}　/　内部验收版</strong><h1>从第一道题到整场复盘</h1>${renderContent(lead)}</header>
 <p id="empty" hidden>没有匹配的章节。试试“录音”“导出”或“密钥”，也可清空搜索框查看全部。</p>
 ${chapters.join('\n')}
-<footer><span>HM　·　Windows ${esc(version)}</span><a href="#top">回到目录 ↑</a></footer></article></main>
+<footer><span>云长 AI　·　Windows ${esc(version)}</span><a href="#top">回到目录 ↑</a></footer></article></main>
 <script>
 const get=id=>document.getElementById(id),field=get('find'),links=Array.from(document.querySelectorAll('nav a'));
 const clean=s=>s.toLowerCase().replace(/\\s+/g,'');
@@ -105,6 +105,6 @@ function writeGuide(root,destination) {
 if(require.main===module) {
   const dir=path.join(__dirname,'artifacts');
   fs.mkdirSync(dir,{recursive:true});
-  writeGuide(__dirname,path.join(dir,'HM-操作手册.html'));
+  writeGuide(__dirname,path.join(dir,'云长 AI-操作手册.html'));
 }
 module.exports={renderManual,writeGuide};

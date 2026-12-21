@@ -17,10 +17,11 @@ const revision=digest(JSON.stringify(items));
 const data=JSON.stringify({routes,items,revision}).replaceAll('<','\\u003c');
 // Only the reviewed browsing function is executable. All catalog strings stay in inert JSON.
 const page=fs.readFileSync(path.join(__dirname,'practice-template.html'),'utf8')
+ .replace('__BRAND_ICON__',()=>fs.readFileSync(path.join(__dirname,'../../app-icon.svg'),'utf8').replace('<svg ','<svg aria-hidden="true" '))
  .replace('__VERSION__',()=>require('../../package.json').version).replace('__SIMILAR__',()=>similarStudyQuestions.toString()).replace(/\r\n?/g,'\n');
 const hash=digest(page.match(/<script>(.+?)<\/script>/s)[1]);
 const html=page.replace('__HASH__',()=>hash).replace('__DATA__',()=>data);
-const out=path.join(__dirname,'..','..','artifacts','real020','HM-大模型应用开发口答练习.html');
+const out=path.join(__dirname,'..','..','artifacts','real020','云长 AI-大模型应用开发口答练习.html');
 if(require.main===module){
  fs.mkdirSync(path.dirname(out),{recursive:true});
  fs.writeFileSync(out,html);

@@ -2,6 +2,7 @@ import groups from './series.json' with { type: 'json' };
 
 // Small, local line icons. Text and accessible names stay on the controls.
 const art={
+ gate:'M3 21V9h18v12M1.5 9Q7 8 12 3q5 5 10.5 6M6 12h12M8 21v-6h8v6M2 21h7m6 0h7',
  find:'M16 16l5 5 M18 10.5a7.5 7.5 0 1 1-15 0 7.5 7.5 0 1 1 15 0',
  bubble:'M7 3h10q4 0 4 4v8q0 4-4 4H9l-5 3v-4q-1-1-1-3V7q0-4 4-4ZM8 10v2m4-5v8m4-6v4',
  history:'M3 5v5h5M3 10a9 9 0 1 1 2 8M12 7v5l3 2',
@@ -51,6 +52,36 @@ export function mountStudio({direct,insert,related}){
  let group=groups[0],pos=0,review=false,timer,started,blind=false,selected=null;
  const prepare=()=>{if(!$('prepare').classList.contains('active'))document.querySelector('[data-page=prepare]').click();};
  $('back-drill').onclick=prepare;
+
+ // The five entries delegate to existing controls. No new file, recording or network access.
+ const route=$('journey');
+ function celebrate(on){
+  $('offer-celebration').hidden=!on;
+  route.classList.toggle('celebrating',on);
+  route.setAttribute('aria-labelledby',on?'offer-title':'journey-title');
+  route.setAttribute('aria-describedby',on?'offer-note':'journey-note');
+  if(on)$('offer-celebration').querySelector('h2').focus();
+ }
+ $('journey-open').onclick=()=>{
+  if(!$('prepare').classList.contains('active'))return;
+  celebrate(false);
+  route.showModal();
+ };
+ $('journey-close').onclick=()=>route.close();
+ $('offer-confirm').onclick=()=>celebrate(true);
+ $('offer-back').onclick=()=>{celebrate(false);$('offer-confirm').focus();};
+ route.onclose=()=>celebrate(false);
+ const routes={
+  resume:()=>{document.querySelector('[data-page=knowledge]').click();$('resume-import').focus();},
+  trial:()=>$('prep-trial').click(),
+  tech:()=>{$('drill-types').querySelector('[data-type="技术题"]').click();$('drill-scroll').focus();},
+  practice:()=>$('enter-meeting').click(),
+  history:()=>{document.querySelector('[data-page=history]').click();$('history-search').focus();}
+ };
+ for(const b of route.querySelectorAll('[data-gate]'))b.onclick=()=>{
+  route.close();
+  routes[b.dataset.gate]();
+ };
  const filterButton=$('more-filter'),filtersPane=$('advanced-filters');
  function filters(){
   const count=[...filtersPane.querySelectorAll('select')].filter(s=>s.value).length;

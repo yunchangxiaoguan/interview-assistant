@@ -23,7 +23,7 @@ require('./smoke.cjs').run = async ({win,store,tray,dataPath})=>{
   dialog.showSaveDialog=async(_win,options)=>{
     assert.equal(options.title,'导出本场录音');
     assert.equal(path.dirname(options.defaultPath),app.getPath('downloads'));
-    assert.match(path.basename(options.defaultPath),/^HM-录音-\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d\.wav$/);
+    assert.match(path.basename(options.defaultPath),/^云长 AI-录音-\d{4}-\d\d-\d\d_\d\d-\d\d-\d\d\.wav$/);
     const filePath=exportPaths[selections++];return {canceled:!filePath,filePath};
   };
   shell.showItemInFolder=file=>revealed.push(file);

@@ -1,46 +1,46 @@
 <!doctype html><html lang="zh-CN">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none';connect-src 'none';base-uri 'none';form-action 'none';style-src 'unsafe-inline';script-src 'sha256-__HASH__'">
-<title>HM · 大模型应用开发口答练习</title><style>
-*{box-sizing:border-box}body{margin:0;background:#f3f6fb;color:#152d49;font:16px/1.72 "Microsoft YaHei UI",system-ui,sans-serif}
+<title>云长 AI · 大模型应用开发口答练习</title><style>
+*{box-sizing:border-box}body{margin:0;background:#f5f7f4;color:#182724;font:16px/1.72 "Microsoft YaHei UI",system-ui,sans-serif}
 main{max-width:1110px;padding:0 24px 34px;margin:auto}
-header{display:flex;align-items:center;justify-content:space-between;padding:23px 0 20px;font-size:14px;gap:8px;color:#435b78}
-header strong{color:#173854;font-size:16px}header b{display:inline-block;color:white;background:#1456c3;padding:3px 10px;margin-right:10px;border-radius:8px}
-.hero{border-radius:19px;padding:24px 30px;background:linear-gradient(112deg,#112e56,#184b93);color:white;display:flex;gap:24px;align-items:center;justify-content:space-between}
+header{display:flex;align-items:center;justify-content:space-between;padding:23px 0 20px;font-size:14px;gap:8px;color:#495f56}
+header strong{color:#173c32;font-size:16px}
+.hero{border-radius:19px;padding:24px 30px;background:linear-gradient(112deg,#123c31,#145c46);color:white;display:flex;gap:24px;align-items:center;justify-content:space-between}
 h1{font-size:clamp(24px,3vw,32px);letter-spacing:.04em;margin:0 0 3px;line-height:1.45}
-.hero p{margin:6px 0 0;font-size:15px;color:#deeaff}.hero label{font-size:14px;display:block;color:#deeaff}
-button,input,select{border:1px solid #c6d4e5;background:white;color:#163c70;font:inherit;padding:8px 12px;border-radius:9px;max-width:100%;font-size:14px}
-button,select,summary{cursor:pointer}button:hover,button[aria-pressed=true]{background:#e7f1ff;color:#144da8}button:disabled{opacity:.5;cursor:default}select{width:284px;display:block;font-size:16px;margin-top:6px}button:focus-visible,summary:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #d88b13;outline-offset:3px}
-#guide{font-size:15px;color:#385878;margin:15px 4px}
+.hero p{margin:6px 0 0;font-size:15px;color:#e4eee6}.hero label{font-size:14px;display:block;color:#e4eee6}
+button,input,select{border:1px solid #bbd7c8;background:white;color:#184c3b;font:inherit;padding:8px 12px;border-radius:9px;max-width:100%;font-size:14px}
+button,select,summary{cursor:pointer}button:hover,button[aria-pressed=true]{background:#e1f2e6;color:#145c46}button:disabled{opacity:.5;cursor:default}select{width:284px;display:block;font-size:16px;margin-top:6px}button:focus-visible,summary:focus-visible,select:focus-visible,input:focus-visible{outline:3px solid #d88b13;outline-offset:3px}
+#guide{font-size:15px;color:#495f56;margin:15px 4px}
 .layout{display:grid;grid-template-columns:minmax(248px,32%) minmax(0,1fr);gap:18px;align-items:start}
-aside,article{background:white;border:1px solid #dce5f1;border-radius:16px;box-shadow:0 4px 15px #10306005}aside{padding:14px}input{width:100%;background:#f6f9fc}
+aside,article{background:white;border:1px solid #d7e3db;border-radius:16px;box-shadow:0 4px 15px #10306005}aside{padding:14px}input{width:100%;background:#f5f8f5}
 #list{margin-top:8px;max-height:57vh;overflow:auto;padding:3px}
-#list button{width:100%;text-align:left;line-height:1.6;padding:10px 8px;display:grid;grid-template-columns:2em 1fr;gap:5px;border:1px solid transparent;color:#324e70}
-#list button[aria-current=true]{background:#ecf4ff;border-color:#b4d4ff;color:#1049ac;font-weight:bold}
-#list b{font:600 14px/1.65 monospace;color:#286bc4}#list b.good{color:#08755a}
-article{padding:24px 28px}#kicker{font-size:14px;font-weight:bold;color:#215bb6;margin:0}
-h2{font-size:23px;line-height:1.55;margin:13px 0 15px}#focus{font-size:15px;color:#485f7d}
-details{padding:12px 0;border-top:1px solid #e2eaf4}summary{color:#184b95;font-size:16px;font-weight:600}
-.answer{padding:0 14px 6px;border-left:3px solid #92bfff}.answer p{margin:8px 0}.answer p:first-child{font-weight:600;color:#142e4b}
+#list button{width:100%;text-align:left;line-height:1.6;padding:10px 8px;display:grid;grid-template-columns:2em 1fr;gap:5px;border:1px solid transparent;color:#495f56}
+#list button[aria-current=true]{background:#edf7f0;border-color:#bbd7c8;color:#145c46;font-weight:bold}
+#list b{font:600 14px/1.65 monospace;color:#145c46}#list b.good{color:#08755a}
+article{padding:24px 28px}#kicker{font-size:14px;font-weight:bold;color:#145c46;margin:0}
+h2{font-size:23px;line-height:1.55;margin:13px 0 15px}#focus{font-size:15px;color:#495f56}
+details{padding:12px 0;border-top:1px solid #dce7e0}summary{color:#145c46;font-size:16px;font-weight:600}
+.answer{padding:0 14px 6px;border-left:3px solid #5ba784}.answer p{margin:8px 0}.answer p:first-child{font-weight:600;color:#173c32}
 #task{padding:12px 15px;background:#f2f8f7;border-radius:8px;color:#165849;font-size:15px;margin:10px 0}
-.controls{border-top:1px solid #e3ecf6;margin-top:14px;padding-top:16px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between}
-#next{background:#175bd1;color:white;border-color:#175bd1}#progress{display:block;font-size:13px;margin:10px 3px 0;color:#436184}progress{display:block;width:100%;height:6px;accent-color:#18735d;margin-top:8px}
-footer{font-size:13px;color:#516685;margin-top:16px}.small{font-size:13px;color:#5d708b}
+.controls{border-top:1px solid #dce7e0;margin-top:14px;padding-top:16px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between}
+#next{background:#145c46;color:white;border-color:#145c46}#progress{display:block;font-size:13px;margin:10px 3px 0;color:#495f56}progress{display:block;width:100%;height:6px;accent-color:#18735d;margin-top:8px}
+footer{font-size:13px;color:#495f56;margin-top:16px}.small{font-size:13px;color:#495f56}
 #stagebar:not([hidden]){margin-top:18px;display:flex;gap:12px;flex-wrap:wrap;justify-content:space-between;align-items:center}
 #stagebuttons{display:flex;gap:6px;flex-wrap:wrap}
 #stagebuttons button{font-weight:600}
-#stagebuttons [aria-pressed=true]{color:white;background:#1e539d;border-color:#1e539d}
-#stagebar label{display:flex;gap:6px;align-items:center;color:#204979;font-size:15px;font-weight:600}
-#stagebar input{width:17px;height:17px;accent-color:#1456c3}
+#stagebuttons [aria-pressed=true]{color:white;background:#145c46;border-color:#145c46}
+#stagebar label{display:flex;gap:6px;align-items:center;color:#173c32;font-size:15px;font-weight:600}
+#stagebar input{width:17px;height:17px;accent-color:#145c46}
 #list .extra{color:#855323}
-#list button[aria-current=true] .extra{color:#164e93}
+#list button[aria-current=true] .extra{color:#145c46}
 #kicker[data-type=extra]{color:#8c4f0a}
 aside,article{overflow-wrap:anywhere}
 [hidden]{display:none!important}
 .row{display:flex;gap:7px;align-items:center;flex-wrap:wrap;margin-top:8px}
 .row button,.row select{padding:6px 9px;flex:1 1 auto;width:auto;margin:0;font-size:14px}
-#all,#save{background:#175bd1;color:white;border-color:#175bd1}
-#editor{margin-top:12px}textarea{display:block;width:100%;min-height:140px;margin-top:8px;resize:vertical;padding:10px;font:inherit;border:1px solid #9db6da;border-radius:8px;color:#152d49}
+#all,#save{background:#145c46;color:white;border-color:#145c46}
+#editor{margin-top:12px}textarea{display:block;width:100%;min-height:140px;margin-top:8px;resize:vertical;padding:10px;font:inherit;border:1px solid #5ba784;border-radius:8px;color:#182724}
 #candidates button{display:block;width:100%;text-align:left;margin:5px 0}
 #files{border:0;padding:8px 0}#files summary{font-size:14px}
 #notice{color:#165849;font-size:14px;margin:0}
@@ -50,8 +50,9 @@ aside,article{overflow-wrap:anywhere}
 @media print{#editor,#files,#notice{display:none}}
 @media(max-width:760px){main{padding:0 12px 22px}header{padding:13px 0;font-size:12px}header strong{font-size:14px}.hero{display:block;padding:16px 18px}.hero label{margin-top:12px}select{width:100%}.layout{display:flex;flex-direction:column;align-items:stretch;gap:10px}article{padding:16px}h2{font-size:20px}aside{padding:10px}#list{max-height:126px}.hero p{font-size:14px}#guide{font-size:14px;margin:10px 2px}}
 @media print{aside,.controls,header,.hero label,footer{display:none}.hero,article{padding:0;color:black;background:white;border:none}.layout{display:block}body{background:white}}
+header strong{display:flex;align-items:center;gap:10px;color:#145c46}header svg{height:36px;width:36px}
 </style></head><body><main>
-<header><strong><b>HM</b>大模型面试训练</strong><span>离线练习 · __VERSION__</span></header>
+<header><strong>__BRAND_ICON__云长 AI · 大模型面试训练</strong><span>离线练习 · __VERSION__</span></header>
 <section class="hero"><div><h1>大模型应用开发 · 面试口答</h1><p>用一次报修请求串起 RAG、Agent 和上线评测。先独立回答，再核对每轮追问。</p></div><label>岗位与练习路线<select id="path"></select></label></section>
 <section id="stagebar" aria-label="选择项目练习环节"><nav id="stagebuttons"></nav><label><input id="core" type="checkbox">只练核心题</label></section>
 <p id="guide"></p>
@@ -69,10 +70,10 @@ aside,article{overflow-wrap:anywhere}
 <textarea id="draft" maxlength="4000" autocomplete="off" spellcheck="false" placeholder="先说结论，再讲自己的做法、证据和取舍。"></textarea>
 <div class="row"><button id="save">保存到本页</button><button id="restore">恢复原文</button></div></details>
 <details id="files"><summary>下载或导入我的练习记录</summary>
-<p class="small">只导入本人在本版练习页下载的 JSON。文件含明文个人稿、停用编号和复述标记，请妥善保管。导入会替换本页记录，与 HM 桌面版备份互不通用。</p>
+<p class="small">只导入本人在本版练习页下载的 JSON。文件含明文个人稿、停用编号和复述标记，请妥善保管。导入会替换本页记录，与 云长 AI 桌面版备份互不通用。</p>
 <button id="export">下载我的 JSON</button> <label for="import" class="small">导入我的 JSON</label><input type="file" id="import" accept=".json,application/json"></details>
 <p id="notice" role="status"></p><div class="small">仅本页临时保存。刷新或关闭前，请下载练习记录。</div></article></div>
-<footer>仅用于备考和知情模拟。示例均为虚构练习，个人职责、上线范围和业绩需要本人核实。本页不联网、不录音，不读写 HM 桌面版资料。</footer>
+<footer>仅用于备考和知情模拟。示例均为虚构练习，个人职责、上线范围和业绩需要本人核实。本页不联网、不录音，不读写 云长 AI 桌面版资料。</footer>
 </main>
 <script id="data" type="application/json">__DATA__</script>
 <script>
@@ -238,7 +239,7 @@ el('export').onclick=()=>{
  const data={format,revision,drafts:[...drafts],disabled:[...disabled],practiced:[...practiced]};
  const url=URL.createObjectURL(new Blob([JSON.stringify(data)],{type:'application/json'}));
  const link=document.createElement('a');
- link.setAttribute('href',url);link.download='HM-我的口答练习.json';link.click();
+ link.setAttribute('href',url);link.download='云长 AI-我的口答练习.json';link.click();
  setTimeout(()=>URL.revokeObjectURL(url),30000);
  notice('已请求下载，请确认文件保存成功再关闭。');
 };

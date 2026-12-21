@@ -2188,8 +2188,8 @@ async function loadSettings(){
   $('session-manual').checked=true;
   $('qa-prep').hidden=false;$('coach-option').hidden=false;$('session-coach').disabled=false;
   $('prep-personal-hint').textContent='离线练习 · 每题显示一份口述回答。可收起回答，展开出处核对个人事实。';
-  document.title='HM · 离线练习';
-  document.querySelector('.brand-icon').textContent='离线';
+  document.title='云长 AI · 离线练习';
+  $('mode-badge').hidden=false;
   $('session-manual').closest('.prep-section').querySelector('.muted').textContent='本入口默认手动练习。模型、在线转写和识图已停用。';
  }
  const select=$('asr-model');
@@ -2254,9 +2254,9 @@ async function init(){
       if(info.openShortcut){
         const key=document.createElement('kbd');
         key.textContent=info.openShortcut.replace('Control','Ctrl').split('+').join(' + ');
-        hint.replaceChildren(key,' 唤起 HM');
+        hint.replaceChildren(key,' 唤起 云长 AI');
       }else{
-        hint.textContent=info.trayAvailable?'唤起键不可用，点击托盘里的 HM 图标找回窗口。':'唤起键不可用，再次双击 HM.exe 找回窗口。';
+        hint.textContent=info.trayAvailable?'唤起键不可用，点击托盘里的 云长 AI 图标找回窗口。':'唤起键不可用，再次双击 云长 AI.exe 找回窗口。';
       }
       hint.hidden=false;
     }

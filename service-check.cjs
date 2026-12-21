@@ -7,7 +7,7 @@ const {resolveASRURL,createASR,validateASRModel}=require('./asr.cjs');
 const {messages,networkCode,httpCode}=require('./service-errors.cjs');
 
 const hints=Object.freeze({...messages,
- MISSING:'未读到对应密钥。请先检查设置中显示的密钥来源，刚配置过环境变量请退出 HM 后重新打开。',
+ MISSING:'未读到对应密钥。请先检查设置中显示的密钥来源，刚配置过环境变量请退出 云长 AI 后重新打开。',
  ADDRESS:'地址缺失或格式不符。请核对模型服务地址和地区。自检仅向 DeepSeek 官方地址及百炼北京业务空间发送样例。',
  SAMPLE:'本次检测的样例未通过完整性校验。请从完整包重新解压。',
  ANSWER:'已收到模型输出，但算式结果不符合预期。请核对模型及输入能力。',
@@ -21,7 +21,7 @@ const asrCodes=new Map(Object.entries({
  InternalError:'UNAVAILABLE',ServiceUnavailable:'UNAVAILABLE',ASR_START_TIMEOUT:'TIMEOUT',ASR_NETWORK_TIMEOUT:'TIMEOUT',
  ASR_CONNECTION_ERROR:'NETWORK',ASR_DISCONNECTED:'NETWORK',ASR_BAD_EVENT:'PROTOCOL',ASR_TASK_FAILED:'REQUEST'
 }));
-function issue(code){return Object.assign(new Error('HM service check'),{issue:code})}
+function issue(code){return Object.assign(new Error('云长 AI service check'),{issue:code})}
 function classify(error){
  const http=error?.http||Number(/^ASR_HTTP_(\d{3})$/.exec(error?.code)?.[1]);
  const tag=error?.code?.replace?.(/^ASR_/,'');
@@ -116,7 +116,7 @@ async function cli(){
  const p=spawnSync(exe,['--version'],{env,windowsHide:true,encoding:'utf8',timeout:8000});
  const desktop=p.status===0?'可启动版本查询，完整界面需另验':p.status==null?'无法查询版本':'启动异常 0x'+(p.status>>>0).toString(16).padStart(8,'0').toUpperCase();
  const results=await checkServices(config);
- console.log('HM '+require('./package.json').version+'    '+new Date().toLocaleString('zh-CN'));
+ console.log('云长 AI '+require('./package.json').version+'    '+new Date().toLocaleString('zh-CN'));
  console.log('此项只测 Windows 环境变量和直连。软件内保存的覆盖设置及系统代理请在服务设置中检测。');
  console.log('桌面运行时    '+desktop);
  for(const row of results)console.log(row.label+'    '+row.code+(row.http?' HTTP '+row.http:'')+'    '+row.message+'  ('+row.elapsedMs+' ms)');

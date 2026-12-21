@@ -28,7 +28,7 @@ function verifyWindowsExecutable(file){
 }
 function verifyPortable(directory){
  const root=fs.realpathSync(directory),manifest=json(path.join(root,'portable-manifest.json'));
- assert.equal(manifest.schemaVersion,1);assert.equal(manifest.platform,'win32');assert.equal(manifest.arch,'x64');assert.equal(manifest.productName,'HM');assert.equal(manifest.executable,'HM.exe');assert.equal(manifest.appPath,'resources/app');assert.equal(manifest.launcher,'Launch.cmd');
+ assert.equal(manifest.schemaVersion,1);assert.equal(manifest.platform,'win32');assert.equal(manifest.arch,'x64');assert.equal(manifest.productName,'云长 AI');assert.equal(manifest.executable,'云长 AI.exe');assert.equal(manifest.appPath,'resources/app');assert.equal(manifest.launcher,'Launch.cmd');
  const expected=new Set();
  for(const file of manifest.files){
   assert.ok(typeof file.path==='string'&&!file.path.includes('\\')&&!path.isAbsolute(file.path));const full=path.resolve(root,file.path);assert.ok(inside(root,full));assert.ok(!expected.has(file.path),'Duplicate manifest path');expected.add(file.path);
@@ -45,9 +45,14 @@ function verifyPortable(directory){
  for(const source of manifest.sourceFiles)assert.ok(expected.has('resources/app/'+source),'Source missing: '+source);
  assert.equal(fs.readFileSync(path.join(root,'version'),'utf8').trim().replace(/^v/,''),manifest.electronVersion);
  const launcher=fs.readFileSync(path.join(root,manifest.launcher),'utf8');assert.ok(launcher.includes(`start "" "%~dp0${manifest.executable}" %*`));assert.ok(launcher.includes('set ELECTRON_RUN_AS_NODE='));
- if(expected.has('hm-launch.cjs')||launcher.includes('hm-launch.cjs')||manifest.sourceFiles.includes('answer-continuity-check.cjs')){
-  for(const file of ['hm-launch.cjs','HM-大模型应用开发口答练习.html','resources/app/answer-continuity-check.cjs'])assert.ok(expected.has(file),'Missing '+file);
-  assert.ok(launcher.includes('"%~dp0hm-launch.cjs"')&&launcher.includes(':direct')&&launcher.includes('set ELECTRON_RUN_AS_NODE=1'));
+ const offline=fs.readFileSync(path.join(root,'Offline.cmd'),'utf8');
+ for(const script of [launcher,offline,fs.readFileSync(path.join(root,'Check-Services.cmd'),'utf8')]){
+  assert.ok(script.includes('chcp 65001') && script.includes('"%~dp0'+manifest.executable+'"'),'Unicode launcher mismatch');
+ }
+ assert.ok(offline.includes('"%~dp0'+manifest.executable+'" --offline-practice'));
+ if(expected.has('launcher.cjs')||launcher.includes('launcher.cjs')||manifest.sourceFiles.includes('answer-continuity-check.cjs')){
+  for(const file of ['Offline.cmd','云长 AI-操作手册.html','resources/app/app-icon.svg','resources/app/assistant-avatar.svg','resources/app/brand-hero.svg','resources/app/favicon.ico','resources/app/app-icon_64.png','launcher.cjs','云长 AI-大模型应用开发口答练习.html','resources/app/answer-continuity-check.cjs'])assert.ok(expected.has(file),'Missing '+file);
+  assert.ok(launcher.includes('"%~dp0launcher.cjs"')&&launcher.includes(':direct')&&launcher.includes('set ELECTRON_RUN_AS_NODE=1'));
  }
  assert.ok(!/node_modules|npm|\.\.\\/.test(launcher));
  if(manifest.sourceFiles.includes('service-check.cjs')){
@@ -67,7 +72,7 @@ function verifyPortable(directory){
 }
 function assertRuntime({app}){
  const application=fs.realpathSync(app.getAppPath()),expected=fs.realpathSync(path.join(process.resourcesPath,'app'));
- assert.equal(application,expected,'Application escaped resources/app');assert.equal(fs.realpathSync(__dirname),expected);assert.equal(path.basename(process.execPath).toLowerCase(),process.platform==='darwin'?'interviewassistant':'hm.exe');assert.ok(app.isPackaged,'Self-test must launch packaged runtime without external app argument');
+ assert.equal(application,expected,'Application escaped resources/app');assert.equal(fs.realpathSync(__dirname),expected);assert.equal(path.basename(process.execPath).toLowerCase(),process.platform==='darwin'?'interviewassistant':'云长 ai.exe');assert.ok(app.isPackaged,'Self-test must launch packaged runtime without external app argument');
  const resolved={};for(const name of ['mammoth','pdf-parse','ws']){resolved[name]=require.resolve(name);assert.ok(inside(expected,fs.realpathSync(resolved[name])),'Dependency resolved outside package: '+name);require(name);}
  for(const file of Object.keys(require.cache))if(path.isAbsolute(file))assert.ok(inside(expected,fs.realpathSync(file)),'Loaded module outside portable application: '+file);
  return {appPath:application,executable:process.execPath,resourcesPath:process.resourcesPath,resolved};
@@ -246,10 +251,11 @@ async function run({app,win,store,dataPath,tray,trayMenu,settings}){
   const restore=trayMenu.getMenuItemById('restore'),exit=trayMenu.getMenuItemById('exit');
   assert.ok(restore&&exit);
   if(process.platform==='win32'){
-    assert.equal(app.getName(),'HM');
-    assert.equal(win.getTitle(),'HM');
-    assert.equal(await evaluate("document.querySelector('.brand').textContent.trim()"),'HM');
-    assert.deepEqual([restore.label,exit.label],['打开 HM','退出 HM']);
+    assert.equal(app.getName(),'云长 AI');
+    assert.equal(win.getTitle(),process.argv.includes('--offline-practice')?'云长 AI · 离线练习':'云长 AI');
+    assert.equal(await evaluate("Array.from(document.querySelectorAll('.brand-row img,.ride-mark,.coach-icon')).filter(el=>el.complete&&el.naturalWidth>0).length"),3);
+    assert.equal(await evaluate("document.querySelector('.brand').textContent.trim()"),'云长 AI');
+    assert.deepEqual([restore.label,exit.label],['打开 云长 AI','退出 云长 AI']);
   }
   const hide=async()=>{
     await evaluate("document.querySelector('#workspace .tray-button').click()");

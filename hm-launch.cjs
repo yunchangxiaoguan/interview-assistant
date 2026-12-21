@@ -1,9 +1,9 @@
 'use strict';
-// Used by Launch.cmd with Electron's embedded Node runtime. HM.exe remains a direct entry.
+// Used by Launch.cmd with Electron's embedded Node runtime. 云长 AI.exe remains a direct entry.
 const {spawn}=require('node:child_process');
 const fs=require('node:fs'),path=require('node:path');
 const {pathToFileURL}=require('node:url');
-const practice=path.join(__dirname,'HM-大模型应用开发口答练习.html');
+const practice=path.join(__dirname,'云长 AI-大模型应用开发口答练习.html');
 function childEnvironment(source){
  const env={...source};
  for(const name of Object.keys(env))if(/^(ELECTRON_RUN_AS_NODE|NODE_PATH|NODE_OPTIONS)$/i.test(name))delete env[name];
@@ -34,8 +34,8 @@ function openPractice(env){
 }
 function launch(verify=false){
  const env=childEnvironment(process.env);
- const args=verify?['--self-test','--self-test-output='+path.join(require('node:os').tmpdir(),'HM-start-'+process.pid+'.json')]:[];
- const child=spawn(path.join(__dirname,'HM.exe'),args,{cwd:__dirname,env,detached:!verify,windowsHide:verify,stdio:'ignore'});
+ const args=verify?['--self-test','--self-test-output='+path.join(require('node:os').tmpdir(),'云长 AI-start-'+process.pid+'.json')]:[];
+ const child=spawn(path.join(__dirname,'云长 AI.exe'),args,{cwd:__dirname,env,detached:!verify,windowsHide:verify,stdio:'ignore'});
  monitor(child,result=>{
   // Diagnostic mode only reports the decision. It never opens the user's browser.
   if(verify)console.log(JSON.stringify({...result,practiceExists:fs.existsSync(practice)}));

@@ -1,9 +1,9 @@
 {
   "name": "hm",
-  "productName": "HM",
-  "version": "0.12.1",
+  "productName": "云长 AI",
+  "version": "0.13.0",
   "private": true,
-  "description": "HM",
+  "description": "云长 AI · 你的 AI 面试实战伙伴",
   "main": "main.cjs",
   "scripts": {
     "start": "electron .",
