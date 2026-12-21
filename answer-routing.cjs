@@ -150,6 +150,21 @@ function routeQuestion(store, value, {lookup=true, spoken=false, modelAvailable,
   if(retrieved.employerQuestion&&modelAvailable!==false){
     result={...retrieved,route:retrieved.items.length?'结合已核岗位资料生成':'模型生成'};
   }
+  const drills=require('./oral-series.cjs');
+  // Match whole public prompts only. Saved answers and scoped requests take precedence.
+  if(lookup&&!study&&!uncertainTerm&&!heard.length&&!value.confirmedProject&&!scoped&&!mixed&&
+     !employerQuestion&&!disabledCommon.size&&!Object.values(applicable).some(Boolean)&&
+     !(usePersonal&&Object.values(value.conditions||{}).some(Boolean))&&
+     !retrieved.exactConflict&&!retrieved.metricConflict&&!retrieved.needsProjectClarification&&
+     !retrieved.items.length&&retrieved.decision!=='direct'&&(practice||modelAvailable===true)&&
+     (result.decision!=='direct'||['离线参考说法','公共题库快答'].includes(result.route))&&
+     !drills.priorConstraint(history)){
+    const seriesAnswer=drills.publicAnswer(question,history);
+    if(seriesAnswer&&result.route==='公共题库快答'){
+      result={...result,series:seriesAnswer.series};
+    }else if(seriesAnswer)return {question,topicQuestion:question,previous:[],result:{...seriesAnswer,knowledgeRevision:revision},
+      applicable:{},resetConversation:seriesAnswer.series.index===0||!validContext,personalContext:false,topicChanged:false};
+  }
   // Plan subquestions before generation. No additional reads once a request
   // has been submitted, including the interrupted-cloud fallback.
   const searchPart=(part,localProject)=>{

@@ -1,35 +1,88 @@
 <!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' blob:; worker-src 'self' blob:; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'">
-<title>HM</title><link rel="stylesheet" href="styles.css"></head><body>
-<aside class="app-sidebar"><div class="brand"><span class="brand-icon">HM</span></div>
-<nav aria-label="工作区"><button class="nav active" data-page="prepare">面试辅助</button><button class="nav" data-page="history">面试记录</button><button class="nav" data-page="knowledge">知识库与问答</button><button class="nav" data-page="settings">服务设置</button></nav>
+<title>HM</title><link rel="stylesheet" href="styles.css"><link rel="stylesheet" href="studio.css"></head><body>
+<aside class="app-sidebar"><div class="brand"><svg viewBox="0 0 40 40" width="36" height="36" aria-hidden="true"><path fill="#82e3ca" d="M4 7Q4 3 10 3H30Q36 3 36 9V26Q36 32 30 32H17L8 38V32Q4 31 4 26Z"/><path d="M11 16v4m6-10v15m6-12v9m6-6v3" stroke="#122e39" stroke-width="3.3" stroke-linecap="round"/></svg><span class="brand-icon">HM</span></div>
+<nav aria-label="工作区"><button class="nav active" data-page="prepare"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6m5-11v16m6-13v10m5-8v6"/></svg>面试辅助</button><button class="nav" data-page="history"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6v5h5M4 11a8 8 0 1 1 2 7M12 7v5l3 2"/></svg>面试记录</button><button class="nav" data-page="knowledge"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5q5-2 9 1 4-3 9-1v15q-5-2-9 0-4-2-9 0zM12 6v14"/></svg>知识库与问答</button><button class="nav" data-page="settings"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h4m4 0h10M3 12h11m4 0h3M3 18h3m4 0h11M7 4h4v4H7zM14 10h4v4h-4zM6 16h4v4H6z"/></svg>服务设置</button></nav>
 <div class="aside-bottom"><button class="tray-button" hidden>收起到托盘</button><label class="profile-label" for="profile">当前人物</label><select id="profile"></select><button id="new-profile" class="quiet">＋ 新建人物资料</button></div></aside>
-<main><header><div><h1 id="page-title">面试准备</h1></div><label class="window-opacity" hidden>窗口不透明度 <select class="window-opacity-choice"></select></label><div class="protection" id="protection">正在检查窗口保护</div></header>
+<main><header><div class="head-title"><h1 id="page-title">面试准备</h1><span id="desk-mode"></span></div><label class="window-opacity" hidden>窗口不透明度 <select class="window-opacity-choice"></select></label><div class="protection" id="protection">正在检查窗口保护</div></header>
 <div id="notice" role="status" class="notice" hidden></div>
 <section id="prepare" class="page active" aria-label="面试准备">
-<div class="prep-section"><h2>面试资料</h2><p>当前人物：<span id="prep-profile">我的资料</span></p><label class="personal-control"><input type="checkbox" id="prep-use-personal" aria-describedby="prep-personal-hint" checked> 按需参考个人资料</label><p class="muted" id="prep-personal-hint">从下次提交起生效，试问和面试使用同一设置。</p><div class="prep-personal-actions"><button id="prep-resume-import">导入简历并整理</button> <button id="prep-trial">试问一题</button></div></div>
-<div class="prep-section"><h2>技术定制</h2><div class="conditions"><label>适用项目<input id="condition-project" placeholder="可选，如知识库问答系统"></label><label>技术版本<input id="condition-version" placeholder="可选，如 Python 3.12"></label></div></div>
-<div class="prep-section"><h2>提问方式</h2><label><input type="checkbox" id="session-manual"> 仅手动输入问题</label><p class="muted">默认听取电脑播放的对方声音。开始面试后，保持「自动提问」勾选，对方问完就会出答案。只想打字练习时再勾选此项。</p>
-<div id="coach-option" hidden><label><input type="checkbox" id="session-coach" aria-describedby="coach-hint"> 先答后看</label><p id="coach-hint" class="muted">手动文字题先口答，再揭示参考答案并自评。不录音，问答照常保留在本机，返回准备页即清空自评。</p></div></div>
-<footer class="prep-footer"><button id="enter-meeting" class="primary">前往面试</button><p class="muted">进入面试页后，点击「开始面试」开始本场。</p><p class="muted open-shortcut" hidden></p></footer>
+ <div class="ask-desk">
+  <form id="direct-form">
+   <label for="direct-text" class="sr-only">输入面试题</label>
+   <textarea id="direct-text" rows="1" maxlength="8000" placeholder="输入或粘贴面试题，例如：客服机器人上线了，怎么证明它真的帮公司省了钱？" required></textarea>
+   <button class="primary" type="submit" id="direct-go" disabled>开始答题 <span aria-hidden="true">↵</span></button>
+  </form>
+  <div class="desk-options">
+   <label class="personal-control"><input type="checkbox" id="prep-use-personal" aria-describedby="prep-personal-hint" checked> 按需参考个人资料</label>
+   <span class="muted" id="send-note"></span>
+   <button id="prep-resume-import">导入简历并整理</button><button id="prep-trial">试问一题</button>
+   <button id="project-toggle" aria-expanded="false" aria-controls="prep-scope">项目条件</button>
+  </div>
+  <div id="prep-scope" hidden><div class="conditions"><label>适用项目<input id="condition-project" placeholder="可选，如知识库问答系统"></label><label>技术版本<input id="condition-version" placeholder="可选，如 Python 3.12"></label></div>
+   <p class="muted">当前人物 · <span id="prep-profile">我的资料</span>　<span id="prep-personal-hint">下次提交起生效，试问和面试共用同一设置。</span></p></div>
+ </div>
+ <section id="drill" aria-label="本地口答练习">
+  <div class="drill-head"><h2>口答练习</h2><div id="drill-types" role="group" aria-label="按题型选择"></div><button id="review-queue" title="仅保留本次打开、当前人物标记的题目" aria-pressed="false">待重练 0</button></div>
+  <div class="study-space">
+   <div class="topic-column">
+    <div id="topics" role="group" aria-label="练习主题"></div>
+    <button id="bank-jump">查全部题库 <span aria-hidden="true">↗</span></button>
+   </div>
+   <article class="reading" id="reading">
+    <div class="turn-tools"><div id="turns" role="group" aria-label="主问与追问"></div><button id="shuffle">随机一题</button></div>
+    <div id="drill-scroll" tabindex="0" role="region" aria-label="本题回答">
+     <p id="parent-q" hidden></p>
+     <h2 id="drill-q" aria-live="polite"></h2>
+     <p id="role-note" hidden>虚构角色练习，请按本人真实经历作答。</p>
+     <div id="drill-a">
+      <strong id="drill-lead"></strong>
+      <p id="drill-body"></p>
+      <details id="example-code" hidden><summary>查看示例代码</summary><pre></pre></details>
+      <details id="explain"><summary>怎么理解</summary><p></p></details>
+     </div>
+     <div id="recall" hidden>
+      <p>试着说出第一句话，再讲一个例子。</p>
+      <output id="recall-time" aria-label="本次口答计时">00:00</output><span>仅计时，不录音</span>
+      <button id="hint-button">看关键词</button><p id="cues" hidden></p>
+     </div>
+    </div>
+    <div class="drill-bottom"><button id="recite" aria-controls="drill-a">遮住答案练一遍</button><button id="mark" aria-pressed="false">加入重练</button><button id="next-turn" class="primary">下一问</button></div>
+   </article>
+  </div>
+ </section>
+ <footer class="prep-footer">
+  <div class="prep-section"><div class="session-row"><h2>模拟面试</h2>
+   <label><input type="checkbox" id="session-manual"> 仅手动输入问题</label>
+   <span id="coach-option" hidden><label><input type="checkbox" id="session-coach" aria-describedby="coach-hint"> 先答后看</label><span id="coach-hint" class="sr-only">手动文字题先口答，揭示参考答案后自评。自评只在本场保留。</span></span></div>
+   <p class="muted" id="meeting-help">可选系统声音或打字。进入后核对音源和授权，再开始本场。</p>
+  </div>
+  <span class="muted open-shortcut" hidden></span><button id="enter-meeting">前往面试</button>
+ </footer>
 </section>
 <section id="workspace" class="page" aria-label="面试现场">
-<div class="shortcut-strip"><strong>快捷键</strong><span class="open-shortcut" hidden></span><span><kbd>Ctrl + P</kbd> 固定／解除固定</span><span><kbd>Ctrl + Enter</kbd> 发送问题</span><span><kbd>Ctrl + Shift + S</kbd> 框选截图</span><label class="window-opacity" hidden>窗口不透明度 <select class="window-opacity-choice"></select></label><button class="tray-button" hidden>收起到托盘</button><button id="leave-meeting">返回准备页</button></div>
+<div class="shortcut-strip"><strong id="work-mode">模拟面试</strong><span class="open-shortcut" hidden></span><span><kbd>Ctrl + P</kbd> 固定／解除固定</span><span><kbd>Ctrl + Enter</kbd> 发送问题</span><span><kbd>Ctrl + Shift + S</kbd> 框选截图</span><label class="window-opacity" hidden>窗口不透明度 <select class="window-opacity-choice"></select></label><button class="tray-button" hidden>收起到托盘</button><button id="leave-meeting">返回准备页</button></div>
 <div class="meeting-grid">
 <section class="question-panel"><h2>本场问题</h2><div id="question-list" aria-label="按题名回看"></div><div class="answer-navigation"><button id="answer-prev" disabled>上一题</button><span id="answer-position" class="muted"></span><button id="answer-next" disabled>下一题</button><button id="answer-latest" disabled>最新</button></div><label class="pin-control"><input type="checkbox" id="pin-answer"> 固定当前答案</label></section>
 <div class="answer-column">
-<article class="answer-card"><div class="section-head"><h2>当前回答</h2><span id="answer-kind" class="tag">等待提问</span></div>
+<article class="answer-card"><div class="section-head"><h2>当前回答</h2><div class="read-tools" role="group" aria-label="阅读选项"><button id="line-only" aria-pressed="false" hidden>只看首句</button><button id="larger-type" aria-pressed="false">大字</button><button id="focus-mode" aria-pressed="false">专注</button></div><span id="answer-kind" class="tag">等待提问</span></div>
 <div class="answer-question-row"><div id="answer-question" class="answer-question"></div><button type="button" id="answer-retry-current" hidden>按当前设置重答</button></div>
 <div id="coach-prompt" hidden><strong>先试着说一遍</strong><p>先说结论，再解释理由或做法，最后用一句话收尾。</p>
 <button type="button" class="primary" id="coach-reveal" aria-controls="answer answer-details" disabled>我说完了，查看参考答案</button></div>
 <div id="spoken-guide" hidden><span id="spoken-label"></span><button id="spoken-toggle" type="button" aria-controls="answer" aria-expanded="true">收起参考</button></div>
-<div id="answer" class="answer-text" tabindex="-1">开始面试后，在下方输入问题，或听取系统声音。</div><div id="project-choices" aria-label="选择本题项目" hidden></div>
+<div id="answer" class="answer-text" tabindex="-1">开始面试后，在下方输入问题，或听取系统声音。</div><section id="sentence-reader" aria-label="逐句练习" hidden>
+  <p id="current-line" aria-live="polite"></p>
+  <div><button id="prev-line">上一句</button><span id="line-index"></span><button id="next-line">下一句</button></div>
+</section><div id="project-choices"  aria-label="选择本题项目" hidden></div>
+<div id="extend" hidden><button id="add-next"></button><details id="live-code" hidden><summary>查看示例代码</summary><pre></pre></details></div>
+<details id="related-practice" hidden><summary>找相近题和追问</summary><div id="related-list" aria-live="polite"></div></details>
 <details id="answer-details" hidden><summary>查看回答来源与详情</summary><div id="answer-project" class="muted"></div><div id="citations" class="citations"></div><div id="answer-source" class="muted"></div><div id="answer-personal" class="muted"></div><div id="answer-offline-reason" class="muted" hidden></div><div id="timing" class="muted"></div></details></article>
 <div class="composer"><div id="images" class="images"></div>
 <div class="entry-row"><label class="sr-only" for="question">当前问题</label><textarea id="question" rows="1" placeholder="输入或修正问题…"></textarea><button id="ask" class="primary" title="发送并生成回答">发送</button></div>
 <div class="composer-actions"><label class="personal-control"><input id="workspace-use-personal" type="checkbox" checked> 按需参考个人资料</label><label><input id="followup" type="checkbox" checked> 关联上文</label><button id="clear-context">新话题</button><button id="answer-cancel">停止生成</button><details class="capture-tools"><summary>截图提问</summary><div><select id="display" aria-label="截图显示器"></select><button id="capture-region">框选截图</button><button id="capture-screen">整屏截图</button><button id="recognize-images" disabled>仅识别题干</button><p class="hint">截图先在本地预览；识别或发送时提交，最多 4 张。</p></div></details></div></div>
 <p id="review-indicator" class="muted" role="status" hidden></p>
 <footer class="meeting-footer"><span class="session-status"><strong id="session-label">未开始</strong><time id="session-clock">00:00</time></span><button class="primary" id="audio-start">开始面试</button><button id="recording-now" class="primary" hidden>导出本场录音</button><button id="review-now" hidden>导出复盘包</button><button id="audio-end" disabled>结束面试</button><button id="audio-pause" disabled>暂停</button><button id="type-instead" hidden>本场改用打字</button></footer></div>
+<aside id="manual-side" hidden><h2>继续练习</h2><div id="practice-links"></div><p class="muted">点击只填入问题，核对后再发送。</p><div class="manual-privacy" id="manual-privacy"></div></aside>
 <aside id="coach-panel" hidden>
 <h2>本场学员自评</h2>
 <p id="coach-summary" role="status"></p>

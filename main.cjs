@@ -88,7 +88,7 @@ async function startAnswer(value) {
     let answer='',firstTokenMs=null,completedResult=result,offlineReason;
     try {
       if(!valid())return;
-      emit({status:'start',citations:mode==='recognize'?[]:result.items,decision:images.length?'image':result.decision,
+      emit({status:'start',series:result.series,citations:mode==='recognize'?[]:result.items,decision:images.length?'image':result.decision,
         route:lookup?result.route:null,...routing});
       if (lookup && result.decision==='direct') {
         answer=result.answer; firstTokenMs=performance.now()-started; emit({status:'append',text:answer,firstTokenMs});

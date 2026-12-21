@@ -287,7 +287,13 @@ function buildMessages({ question, items = [], previous = [], conditions = {}, i
   const history=previous.slice(-6).map(p=>({role:p.role,content:p.content.slice(0,6000)}));
   const coverage='默认先答结论，再说明原理或具体步骤，最后用一句话收束取舍或验证办法。多问逐项答。即使没有任何履历，也直接回答技术、业务和岗位问题。';
   const intent=images.length?null:require('./decision-guide.cjs').plan(question,previous);
-  const focus=(intent?.instructions?'本次的回答重点是'+intent.instructions+'。':'')+
+  const speakingGuide=images.length?'':[
+   /业务|客户|需求|节省|收益|投诉|成本|验收|转人工|价值/.test(question)?'业务题先说谁在什么环节遇到什么问题，用一笔具体业务讲改前改后，给出可核对的结果和风险。问收益时算上返工与维护。':'',
+   /排查|故障|超时|变慢|异常|打转|死循环|越权|泄漏|回滚|告警/.test(question)?'排障先说明立即要保护的用户或数据，再沿一条请求查证。给出一项观察结果和对应的下一步，收尾说明怎么复测。':'',
+   /原理|区别|什么是|为什么用|工作机制|如何实现/.test(question)?'第一次出现术语时顺口解释一下，用同一个例子说输入如何变成结果。':'',
+   /代码|编程|手写|SQL|算法题/i.test(question)?'编程题先讲思路和边界。要求写代码时给完整代码和最小测试，按题意说明复杂度或查询代价。':'',
+  ].join('');
+  const focus=speakingGuide+(intent?.instructions?'本次的回答重点是'+intent.instructions+'。':'')+
    (!images.length?'多问先回应核心质疑，再补齐子问。接回上一笔业务的对象与状态，保留否定和限制。提问和之前的建议都不是本人证据。能确定的先讲，不让面试官选方向。':'')+
    (!images.length&&/负责|参与/.test(question)&&/举例|例子|演示/.test(question)?'用一次有依据的实际操作解释分工，别重复。':'')+
     (!images.length&&/扣减|超卖|已扣|重发|补发/.test(question)?'区分并发争抢与通知补发，核对已完成的步骤，禁止重复执行。':'')+

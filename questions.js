@@ -632,9 +632,13 @@ export class QuestionCollector {
       /^[^？?…。！!；;]+[？?。]\s*$/u.test(tail)&&!/(?:\.{2,}|改成|改问|我说错|不是问|我是说|先别|再问|另外|还有一个)/u.test(tail)&&
       !negativeLead.test(tail)&&!correctionLead.test(tail)&&!constraintLead.test(tail)&&isQuestion(tail);
     // Some recognizers end a clear spoken question with a full stop.
+    // A brief pause often separates a design choice from its justification
+    // or an immediately corrected premise. Keep ordinary definitions fast.
+    const designLead=single&&(/(?:切文档|分块|切分|切块|分段|切片).{0,18}(?:边界|长度|粒度|大小)/u.test(tail)||
+      /^(?:那|当时)?你们?(?:当时)?(?:为什么|为何|为啥)(?:选择|采用|使用|用了|选了)/u.test(tail));
     const questionMark=single&&/[？?]\s*$/u.test(tail);
     const clearEnding=single&&/(?:吗|么|哪[些个]|多少|怎么办|怎么做|怎么处理|怎么解决|怎么实现|什么原因|有什么区别|如何实现)。\s*$/u.test(tail);
-    const delay = /(?:…|\.{2,})\s*$/.test(tail) ? 2200 : questionMark ? 260 : clearEnding ? 360 : /[。？！!?.]$/.test(tail) ? 650 : 1050;
+    const delay = /(?:…|\.{2,})\s*$/.test(tail) ? 2200 : questionMark ? (designLead ? 380 : 260) : clearEnding ? 360 : /[。？！!?.]$/.test(tail) ? 650 : 1050;
     return Math.max(0, delay + Math.max(...entries.map(entry => entry.receivedAt)) - now);
   }
   _nextTurn(now) {
