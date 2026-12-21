@@ -199,4 +199,3 @@ function plannedResponse(input){
   return base;
 }
 module.exports={plannedResponse,units,publicFrame};
-

@@ -40,4 +40,3 @@ function methodKey(q,last=''){
   if(/节点/u.test(q))return 'pipeline';
 }
 module.exports={methods,methodKey};
-

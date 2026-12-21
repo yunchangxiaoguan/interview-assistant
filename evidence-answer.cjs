@@ -418,4 +418,3 @@ function moduleExample(question,history,active,index){
  return {answer,items,project:p.name,personal:true,route:'简历分项举例（范围待核）'};
 }
 module.exports={answerByEvidence,resolveProject,metricFor,moduleExample};
-

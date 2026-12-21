@@ -106,4 +106,3 @@ test('空简历直接解释生成质量，承接指代，切场不带入上一�
  assert.match(ask('比如？',next(prev)).result.answer,/工单.*验权.*日志/);
  assert.doesNotMatch(ask('比如？',{...next(prev),sessionId:'other'}).result.answer,/脱敏|工单.*验权/);
 });
-

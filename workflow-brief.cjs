@@ -132,4 +132,3 @@ function compose(task,s,q,expand){
   return parts.join('');
 }
 module.exports={resolveWorkflow};
-
